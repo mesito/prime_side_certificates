@@ -1,7 +1,7 @@
 """Streaming prime side for g0 = 10^21 (no zero data): segmented sieve to N = e^{L}, L = alpha*Lc, binned measure with
 double-double phases; then the certificate bisection.  python3 -P stream_1e21.py alpha ylo yhi iters"""
-import sys, time, json
-sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+import sys, time, json, os
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 from wdcert import *
 from ddphase import cos_phase
@@ -41,6 +41,6 @@ while lo <= N:
     lo = hi
     if (lo // SEG) % 20 == 0: print(f'  segment to {lo:.3e}: primes so far {cnt}, {time.time()-t0:.0f}s', flush=True)
 print('primes', cnt, 'wsum', wsum, 'time', time.time()-t0, flush=True)
-np.save(f'results/measure_1e21_a{alpha}.npy', M)
-json.dump(dict(alpha=alpha, L=L, Lc=Lc, N=N, nprimes=cnt, wsum=wsum, time=time.time()-t0), open(f'results/measure_1e21_a{alpha}.json', 'w'))
+np.save(os.path.join(HERE, f'results/measure_1e21_a{alpha}.npy'), M)
+json.dump(dict(alpha=alpha, L=L, Lc=Lc, N=N, nprimes=cnt, wsum=wsum, time=time.time()-t0, nchunks=int(np.ceil(N/SEG)) + 2, nbins=ps.nb), open(os.path.join(HERE, f'results/measure_1e21_a{alpha}.json'), 'w'))
 print('DONE measure', flush=True)

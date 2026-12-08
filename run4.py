@@ -1,10 +1,11 @@
 """general certificate at a list of centres:  python3 -P run3.py <dataset> <alpha> <idx,idx,...|g0:...> [--region]
 dataset in E2,E3,B,1e21,DH.  Writes results4_<dataset>_a<alpha>.jsonl"""
 import sys, json, time, os
-sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 from certify2 import *
-DATA = {'E2': 'data/lmfdb_zeros_parsed.npy', 'E3': 'data/zeros_E3.npy', 'B': 'data/zeros_B.npy'}
+from cells import D_eval
+DATA = {'E2': os.path.join(HERE, 'data/lmfdb_zeros_parsed.npy'), 'E3': os.path.join(HERE, 'data/zeros_E3.npy'), 'B': os.path.join(HERE, 'data/zeros_B.npy')}
 YS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
 ds, alpha, spec = sys.argv[1], float(sys.argv[2]), sys.argv[3]; region = '--region' in sys.argv
 if ds in DATA:
@@ -13,11 +14,11 @@ if ds in DATA:
     centres = [(int(s), float(z[int(s)])) for s in spec.split(',')] if not spec.startswith('g0:') else [(None, float(s)) for s in spec[3:].split(',')]
 elif ds == '1e21':
     T = 1e21; Lc = np.log(T/(2*np.pi)); L = alpha*Lc; ps = PrimeSide(L, dx=2e-5)
-    M = np.load(f'results/measure_1e21_a{alpha}.npy'); meta = json.load(open(f'results/measure_1e21_a{alpha}.json'))
-    ps.set_measure(T, M, meta['wsum']); kind = 'zeta'; U = 30.0; centres = [(None, T)]
+    M = np.load(os.path.join(HERE, f'results/measure_1e21_a{alpha}.npy')); meta = json.load(open(os.path.join(HERE, f'results/measure_1e21_a{alpha}.json')))
+    ps.set_measure(T, M, meta['wsum'], nchunks=meta['nchunks'], xmax=meta['L']); kind = 'zeta'; U = 30.0; centres = [(None, T)]
 else:
     raise SystemExit('dataset')
-out = open(f'results/results4_{ds}_a{alpha}.jsonl', 'a')
+out = open(os.path.join(HERE, f'results/results4_{ds}_a{alpha}.jsonl'), 'a')
 for idx, g0 in centres:
     C = Centre(ps, g0, Lc, L, U=U, kind=kind)
     scan = []; ystar = None; certs = {}
@@ -39,8 +40,8 @@ for idx, g0 in centres:
             for jh, hh in enumerate(hg):
                 hm = hh + dh/2; Lip = 2*sum(abs(a[j])*Lam_(C.fam[j], hm) for j in act)
                 D = np.zeros_like(ug)
-                for j in act: D += 2*a[j]*C.fam[j].K(ug, np.full_like(ug, hh))
-                union[:, jh] |= (D + Lip*rad < r['Marg'])
+                Dc, Ec = D_eval(C.fam, a, ug, np.full_like(ug, hh)); D += Dc
+                union[:, jh] |= (D + Ec + Lip*rad < r['Marg'])
         col0 = union[np.argmin(np.abs(ug))]
         hmin = np.array([hg[np.flatnonzero(union[i])].min() if union[i].any() else np.nan for i in range(len(ug))])
         hmax_ = np.array([hg[np.flatnonzero(union[i])].max() if union[i].any() else np.nan for i in range(len(ug))])
@@ -48,7 +49,7 @@ for idx, g0 in centres:
         rec['region'] = dict(u0_covered_from_y=float(hg[np.flatnonzero(col0)].min()*Lc) if col0.any() else None, u0_all=bool(col0.all()),
                              u_full_cover=[float(ug[np.flatnonzero(full)].min()), float(ug[np.flatnonzero(full)].max())] if full.any() else None,
                              band=[(float(u), float(a_*Lc) if a_ == a_ else None, float(b_*Lc) if b_ == b_ else None) for u, a_, b_ in zip(ug[::20], hmin[::20], hmax_[::20])])
-        np.save(f'results/union4_{ds}_a{alpha}_{idx}.npy', union)
+        np.save(os.path.join(HERE, f'results/union4_{ds}_a{alpha}_{idx}.npy'), union)
         print('  region: u=0 covered from y =', rec['region']['u0_covered_from_y'], 'all depths at u=0:', rec['region']['u0_all'], 'full-cover u-range:', rec['region']['u_full_cover'], flush=True)
     out.write(json.dumps(rec) + '\n'); out.flush()
     print('RESULT', ds, alpha, idx, g0, 'ystar', ystar, flush=True)

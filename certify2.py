@@ -14,6 +14,7 @@ sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(_
 import numpy as np
 from scipy.optimize import linprog
 from wdcert import *
+from cells import OnlineConsts, verify_online, D_eval
 
 def dictionary(Lc, L, yrefs=(1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0), hfacs=(0.5, 1.0, 2.0, 4.0), Lfacs=(1.0, 0.7, 0.4), ycosh=(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)):
     fam, lab = [], []
@@ -43,7 +44,7 @@ class Centre:
         for j, v in enumerate(self.fam):
             self.W[j], self.E[j], _ = W_total(v, g0, ps, kind=kind)
             self.T[j] = tail_bound(v, g0, U, hmax=hmax, kind=kind, S_H=S_H)[0]
-        self.lam1 = np.array([v.T1(0.0) for v in self.fam]); self.lamt = np.array([v.D2t() for v in self.fam])
+        self.oc = OnlineConsts(self.fam)
         # coarse grid node values
         self.ug = np.arange(-U, U + 2e-3, 4e-3); self.Kn = np.array([v.kline(self.ug) for v in self.fam])
         self.time = time.time() - t0
@@ -59,32 +60,20 @@ class Centre:
         if not res.success: return None
         p, m = res.x[:J].copy(), res.x[J:].copy(); p[p < 1e-13] = 0; m[m < 1e-13] = 0
         return p, m, float(res.fun), Kp
-    def verify(self, p, m, bands=((6,1e-4),(12,5e-5),(20,2e-5),(30,1e-5),(60,5e-6),(1e9,1e-3))):
-        """rigorous cell check of  sum p_j k_j <= sum m_j k_j  on [-U,U]; returns the scale s>=1 to apply to m."""
-        U = self.U; scale = 1.0; lo = 0.0
-        P = np.flatnonzero(p > 0); M = np.flatnonzero(m > 0)
-        for (hi, d) in bands:
-            if lo >= U: break
-            hi = min(hi, U)
-            for sgn in (1, -1):
-                u = sgn*np.arange(lo + d/2, hi, d); au = np.maximum(np.abs(u) - d/2, 1e-9)
-                up = np.zeros_like(u); low = np.zeros_like(u)
-                for j in P:
-                    lj = np.minimum(self.lam1[j], self.lamt[j]/au**2); up += p[j]*(np.abs(self.fam[j].vhat(u + 0j)) + lj*d/2)**2
-                for j in M:
-                    lj = np.minimum(self.lam1[j], self.lamt[j]/au**2); low += m[j]*np.maximum(np.abs(self.fam[j].vhat(u + 0j)) - lj*d/2, 0)**2
-                r = np.where(low > 0, up/np.where(low > 0, low, 1), np.where(up > 0, np.inf, 0.0))
-                scale = max(scale, float(np.max(r)))
-            lo = hi
-        return scale
+    def verify(self, p, m):
+        """certified scale s >= 1 such that sum p_j k_j <= s sum m_j k_j on [-U,U] (cells.verify_online, Lemma 5.1 + Section 8.5)"""
+        s, info = verify_online(self.fam, p - m, self.U, self.oc)
+        return s
+    def params(self, idx):
+        return [(self.fam[j].a, self.fam[j].b, self.fam[j].hv, self.fam[j].L) for j in idx]
     def _evaluate(self, p, m, Kp):
         """verify and scale; return certificate dict for a = p - s m"""
         s = self.verify(p, m)
         if not np.isfinite(s): return None
         m = m*s*(1 + 1e-12); a = p - m; TE = self.T + self.E
         u0_, h0_ = self._target
-        fpD = float(sum(abs(a[j])*self.fam[j].K_err(np.array([u0_]), np.array([h0_]))[0] for j in np.flatnonzero(a != 0)))   # rigorous rounding bound for D_a
-        D = float(a @ Kp) + fpD; Marg = float(a @ self.W - np.abs(a) @ TE); sa = float(np.sum(np.abs(a)))
+        Dc, Ec = D_eval(self.fam, a, np.array([u0_]), np.array([h0_])); fpD = float(Ec[0])          # certified rounding bound for D_a
+        D = float(Dc[0]) + fpD; Marg = float(a @ self.W - np.abs(a) @ TE) - gam(2*len(a))*float(np.abs(a) @ (np.abs(self.W) + TE)); sa = float(np.sum(np.abs(a)))
         return dict(feasible=True, excluded=bool(D < Marg), D=D, Marg=Marg, slack=float(Marg - D), slack_norm=float((Marg - D)/sa), scale=float(s),
                     n_active=int(np.sum(a != 0)), sum_abs_a=sa, n_pos=int(np.sum(a > 0)),
                     active=[(self.lab[j], float(a[j]), float(self.W[j]), float(Kp[j])) for j in np.flatnonzero(a != 0)], a=[float(x) for x in a],

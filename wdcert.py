@@ -34,6 +34,20 @@ ZC_ISMAIL = (0.134791, 0.159606, 2.380817)   # Ismail, Explicit bounds for S(T) 
 ZC_HSW    = (0.1038, 0.2573, 9.3675 + 0.875 + 0.01)   # Hasanalizade-Shen-Wong 2022 |S| bound + 7/8 + remainder (t >= e)
 ZC_BW     = (0.10076, 0.24460, 8.08344)   # Bellotti-Wong, arXiv:2412.15470, zero-counting form, all T >= e  (DEFAULT, independent input)
 ZC = ZC_BW
+# ----------------------------------------------------------------------------------------------
+# floating-point model (Section 8.5 of the paper).  IEEE-754 binary64, round to nearest: + - * / sqrt carry a relative
+# error <= U_RND.  Hypothesis (F), checked by test_libm.py: the numpy/libm real functions exp, log, sin, cos, sinh, cosh,
+# hypot carry a relative error <= ETA (relative to the exact value at the floating input); complex exp and sinh
+# (computed componentwise as products of two such values) carry a componentwise relative error <= ETA_C, hence a
+# normwise relative error <= ETA_C; complex division a normwise relative error <= DIV_C.
+# ----------------------------------------------------------------------------------------------
+U_RND = 2.0**-53
+ETA = 4*U_RND
+ETA_C = 2*ETA + 2*U_RND
+DIV_C = 8*U_RND
+def gam(n): return n*U_RND/(1 - n*U_RND)
+def up(x, n=8): return x*(1 + gam(n))          # rounding-safe upper bound of a positive computed expression of <= n operations
+
 def E_max(T, zc=None):
     A, B, C = zc or ZC
     return A*np.log(T) + B*np.log(np.log(T)) + C
@@ -54,6 +68,14 @@ class TestFn:
             for eps, wgt in ((0, 0.5), (1, 0.25), (-1, 0.25)):         # cos^2(th t/2) = 1/2 + e^{i th t}/4 + e^{-i th t}/4
                 coefs.append((ca+cb)*wgt); cs.append(s*hv + 1j*eps*th)
         self.coef = np.array(coefs, dtype=complex); self.c = np.array(cs, dtype=complex)
+        self._rep()
+    def _rep(self):
+        # The kernel is DEFINED by its stored doubles (a, b, hv, L), taken as exact reals: v(t) = (a cosh hv t + b sinh hv t) cos^2(pi t/L).
+        # Its computed exponential-sum representation has coefficients kappa~ = kappa (1 + d), |d| <= u (one addition), and exponents
+        # c~ = c except for the imaginary parts +-theta~, |theta~ - theta| <= gam(2) theta (np.pi and one division).
+        self.dth = gam(2)*2*np.pi/self.L*1.0000001
+        self.dc = np.where(np.abs(self.c.imag) > 0, self.dth, 0.0)
+        self.rho_rep = U_RND + (3 + np.pi)*gam(2)*1.01     # relative error of a term kappa c^m t^p e^{ct}, m <= 3, |t| <= L/2
     # --- values on a grid (for norms / checks) ---
     def val(self, t):
         t = np.asarray(t, dtype=float)
@@ -101,9 +123,87 @@ class TestFn:
         return float(self.autocorr(np.array([0.0]))[0])
     def dnorm2(self):
         """||v'||_2^2 = (1/2pi) int u^2 |vhat|^2 : closed form through the derivative's exponential sum."""
+        return float(self._deriv().autocorr(np.array([0.0]))[0])
+    def _deriv(self):
         d = TestFn.__new__(TestFn); d.a, d.b, d.hv, d.L = self.a, self.b, self.hv, self.L
         d.coef = self.coef*self.c; d.c = self.c.copy()
-        return float(d.autocorr(np.array([0.0]))[0])
+        d.dth, d.dc = self.dth, self.dc; d.rho_rep = self.rho_rep + gam(3)   # kappa c: one product, c carries the theta error
+        return d
+    def norm2_up(self):
+        return up(self.norm2() + float(self.autocorr_err(np.array([0.0]))[0]), 2)
+    def dnorm2_up(self):
+        d = self._deriv(); return up(d.norm2() + float(d.autocorr_err(np.array([0.0]))[0]), 2)
+    # ---- certified floating-point error bounds of the closed forms (Section 8.5) ----------------------------------
+    def vhat_err(self, w):
+        """absolute bound for |fl(vhat(w)) - vhat(w)|, vhat of the kernel defined by (a, b, hv, L), w = u - i h' exact.
+        E(q) = int_{-L/2}^{L/2} e^{qt} dt is entire with |E'(zeta)| <= (L^2/4) e^{|Re zeta| L/2}.  The code evaluates
+        2 sinh(z~)/q~, z~ = fl(q~ L/2), q~ = fl(c~ + i w);  with q^ := 2 z~/L (exact) one has fl(2 sinh z~/q~) = E(q^)(1+r),
+        |r| <= ETA_C + DIV_C + 2u (sinh componentwise => normwise relative; q^/q~ = 1 + O(u)), and |q^ - q| <= gam(3)|q| + dc
+        (dc = error of the exponent c~, nonzero only for the +-i theta terms).  Hence
+           |fl(E) - E(q)| <= dq (L^2/4) e^{(|Re q| + dq) L/2} + r |fl(E)|/(1 - r)   (no 1/|q| amplification),
+        and for |q~| < 1e-12, where the code returns L = E(0), an extra |q| (L^2/4) e^{|q| L/2}.  The coefficients carry a
+        relative u, the products kappa E one rounding per component and the 5 complex additions gam(5) componentwise."""
+        w = np.asarray(w, dtype=complex); L = self.L
+        r = 1.01*(ETA_C + DIV_C + 2*U_RND)
+        tot = np.zeros(w.shape); S = np.zeros(w.shape)
+        for k in range(len(self.c)):
+            q = self.c[k] + 1j*w; aq = np.abs(q)
+            dq = gam(3)*aq*1.001 + self.dc[k]
+            B = (L*L/4)*np.exp((np.abs(q.real) + dq)*L/2)
+            Ek = np.abs(self._E(q, L))
+            errE = dq*B + r*Ek/(1 - r)
+            errE = errE + np.where(aq < 1e-12, (aq + dq)*(L*L/4)*np.exp((aq + dq)*L/2), 0.0)
+            kap = abs(self.coef[k])
+            tot = tot + kap*(1 + U_RND)*errE + U_RND*kap*Ek
+            S = S + kap*Ek
+        tot = tot + (np.sqrt(2)*gam(7) + U_RND)*S
+        return up(tot, 6)
+    def K_err(self, u, hp):
+        """absolute bound for |fl(2 K_v(u,hp)) - 2 K_v(u,hp)|, 2K = 2 Re[vhat(w) vhat(-w)], w = u - i hp.
+        |V1 V2 - fl V1 fl V2| <= |fl V1| d2 + |fl V2| d1 + d1 d2; the complex product adds gam(2)|V1||V2| to its real part."""
+        w = np.asarray(u, dtype=float) - 1j*np.asarray(hp, dtype=float)
+        V1, V2 = np.abs(self.vhat(w)), np.abs(self.vhat(-w)); d1, d2 = self.vhat_err(w), self.vhat_err(-w)
+        return up(2*(V1*d2 + V2*d1 + d1*d2 + gam(2)*V1*V2), 8)
+    def autocorr_err(self, x):
+        """absolute bound for |fl(g(x)) - g(x)| at exact x >= 0 (g of the kernel defined by (a, b, hv, L)).
+        g(x) = Re sum_{k,l} kappa_k kappa_l e^{-c_l x} F(s_kl; x),  F(s; x) = int_{x-L/2}^{L/2} e^{st} dt  (s = c_k + c_l),
+        |dF/ds| <= (L - x)(L/2) e^{|Re s| L/2}.  The code evaluates (e^{sL/2} - e^{s(x - L/2)})/s: the two exponentials carry
+        ETA_C plus argument roundings, the difference one rounding, the quotient DIV_C; s~ = 0 exactly iff s = 0 (then F = L - x).
+        The exponent errors dc enter through ds <= dc_k + dc_l + u|s| and d(c_l x) <= (dc_l + u|c_l|) x."""
+        x = np.abs(np.asarray(x, dtype=float)); L = self.L
+        out = np.zeros(x.shape); m = x < L; xm = x[m]; S = np.zeros(xm.shape)
+        r = 1.01*(ETA_C + 3*U_RND)
+        for k in range(len(self.c)):
+            for l in range(len(self.c)):
+                ck, cl = self.c[k], self.c[l]; s_ = ck + cl; kk = abs(self.coef[k]*self.coef[l])
+                e1 = np.abs(np.exp(-cl*xm)); de1 = (self.dc[l] + 2*U_RND*abs(cl))*xm
+                b1 = np.exp((abs(cl.real))*xm + de1)          # bound of |e^{-c_l x}| on the perturbation segment
+                if abs(s_) < 1e-12:
+                    F = L - xm; dF = U_RND*np.abs(F)
+                    errT = kk*(np.abs(F)*(de1*b1 + r*e1) + b1*dF)
+                    Tm = kk*e1*np.abs(F)
+                else:
+                    ea = abs(np.exp(s_*L/2)); eb = np.abs(np.exp(s_*(xm - L/2)))
+                    F = np.abs((np.exp(s_*L/2) - np.exp(s_*(xm - L/2)))/s_)
+                    ds = self.dc[k] + self.dc[l] + 2*U_RND*abs(s_)
+                    sens = ds*(L - xm)*(L/2)*np.exp((abs(s_.real) + ds)*L/2)
+                    ev = (r*(ea + eb) + 3*U_RND*abs(s_)*L*(ea + eb))/abs(s_) + DIV_C*F*1.01
+                    errF = sens + ev
+                    Fb = F + errF
+                    errT = kk*(Fb*(de1*b1 + r*e1) + b1*errF)
+                    Tm = kk*e1*F
+                out_m = errT + 3*U_RND*Tm*1.01
+                S = S + out_m*0 + Tm
+                out[m] = out[m] + out_m
+        out[m] = out[m] + np.sqrt(2)*gam(36)*S
+        # representation: |g_rep - g| <= 2 ||v_rep - v||_2 ||v||_2 + ||v_rep - v||^2, ||v_rep - v||_2 <= rho_rep ||A||_2, A = sum |kappa| e^{Re c t}
+        A2 = 0.0
+        for k in range(len(self.c)):
+            for l in range(len(self.c)):
+                a_ = (self.c[k] + self.c[l]).real; A2 += abs(self.coef[k]*self.coef[l])*(2*np.sinh(a_*L/2)/a_ if abs(a_) > 1e-14 else L)
+        dv = self.rho_rep*np.sqrt(up(A2, 80))
+        out = out + 2*dv*np.sqrt(up(A2, 80)) + dv*dv
+        return up(out, 6)
     # --- L1 constants: trapezoidal rule with a PROVED error bound -------------------------------------
     # For f(t) = sum_k kappa_k t^{p_k} e^{c_k t} on [-L/2, L/2], the integrand |f| is Lipschitz with constant
     # <= sup|f'| <= M1 := sum_k |kappa_k| [ |c_k| (L/2)^{p_k} + p_k (L/2)^{p_k-1} ] e^{|Re c_k| L/2},
@@ -115,13 +215,19 @@ class TestFn:
         coef = self.coef if dcoef is None else dcoef
         return [(coef[k], self.c[k] + hp, power) for k in range(len(self.c))]
     def _rignorm(self, terms):
+        """certified upper bound for int_{-L/2}^{L/2} |f|, f = Re sum kappa t^p e^{ct} a REAL function given by its terms:
+        trapezoid on NGRID points + L h M1/4 (Lipschitz) + relative gam(24) (pairwise summation of positive terms)
+        + L * sum_k |kappa_k| (L/2)^p e^{|Re c_k| L/2} * (representation + evaluation error per point)."""
         L = self.L; t = np.linspace(-L/2, L/2, self.NGRID); h = t[1] - t[0]
-        f = np.zeros_like(t, dtype=complex); M1 = 0.0
+        f = np.zeros_like(t, dtype=complex); M1 = 0.0; A = 0.0
         for (kap, c, p) in terms:
             f += kap*t**p*np.exp(c*t)
+            ab = abs(kap)*(L/2)**p*np.exp(abs(c.real)*L/2)
             M1 += abs(kap)*(abs(c)*(L/2)**p + (p*(L/2)**(p-1) if p > 0 else 0.0))*np.exp(abs(c.real)*L/2)
+            A += ab*(1 + 1.5*abs(c)*L*U_RND)
         val = float(np.trapezoid(np.abs(f.real), t))
-        return val*(1 + 1e-12) + L*h*M1/4
+        per_point = self.rho_rep + ETA_C + 4*U_RND + 1.5*U_RND*max(abs(c) for (_, c, _) in terms)*L + gam(2*len(terms) + 2)
+        return up(val*(1 + gam(24)) + L*h*M1*(1 + 1e-9)/4 + L*A*per_point, 12)
     def N1(self, hp):
         """||v e^{hp t}||_1  (>= sup_w |vhat(w)| on Im w = -hp)"""
         return self._rignorm(self._terms(hp, 0))
@@ -140,126 +246,60 @@ class TestFn:
         # (v is C^1 and v'' jumps to 0 at the end points; three integrations by parts)
         cs = self.c + hp; L = self.L
         val = self._rignorm([(self.coef[k]*cs[k]**3, cs[k], 0) for k in range(len(cs))])
-        for e in (L/2, -L/2): val += abs(sum(self.coef[k]*cs[k]**2*np.exp(cs[k]*e) for k in range(len(cs))))*(1 + 1e-12)
-        return val
+        val += self._edge_val(cs)
+        return up(val, 4)
+    def _edge_val(self, cs):
+        # |f2(L/2)| + |f2(-L/2)| (second derivative) for f = sum kappa e^{cs t}, with representation / evaluation error
+        L = self.L; tot = 0.0
+        for e in (L/2, -L/2):
+            tot += abs(sum(self.coef[k]*cs[k]**2*np.exp(cs[k]*e) for k in range(len(cs))))
+        A = sum(abs(self.coef[k])*abs(cs[k])**2*np.exp(abs(cs[k].real)*L/2) for k in range(len(cs)))
+        return up(tot + 2*A*(self.rho_rep + ETA_C + 6*U_RND + gam(14)), 6)
     def D3t(self, hp):
         # |d/du vhat(u - i hp)| <= D3t(hp)/|u|^3,  D3t = L1 norm of (t f)-triple-prime + jumps of (t f)'' = (L/2)|f''(+-L/2)|
         cs = self.c + hp; L = self.L
         val = self._rignorm([(self.coef[k]*cs[k]**3, cs[k], 1) for k in range(len(cs))] + [(3*self.coef[k]*cs[k]**2, cs[k], 0) for k in range(len(cs))])
-        for e in (L/2, -L/2): val += (L/2)*abs(sum(self.coef[k]*cs[k]**2*np.exp(cs[k]*e) for k in range(len(cs))))*(1 + 1e-12)
-        return val
-    # ---- uniform (in |c| <= H) versions of the Fourier constants: proved bounds, no convexity used ----
-    def _unif(self, terms_fn, H):
-        # sup_{|c|<=H} of a norm int |sum_k kappa_k(c) t^p e^{(c_k+c)t}| with |kappa_k(c)| <= kbar_k (polynomial in H):
-        # bounded by int (sum_k kbar_k |t^p e^{c_k t}|) e^{H|t|} dt <= sum over s=+-H of the rigorous norm with shift s and coefficients kbar_k
-        tot = 0.0
-        for s_ in (H, -H):
-            tot += self._rignorm([(kb, ck + s_, p) for (kb, ck, p) in terms_fn(H)])
-        return tot
-    def N1u(self, H): return self._unif(lambda H: [(abs(self.coef[k]), self.c[k], 0) for k in range(len(self.c))], H)
-    def T1u(self, H): return self._unif(lambda H: [(abs(self.coef[k]), self.c[k], 1) for k in range(len(self.c))], H)
-    def D2u(self, H):
-        # sup_{|c|<=H} ||(v e^{ct})2||_1 <= int (|v2| + 2H|v1| + H^2|v|) e^{H|t|} dt
-        f = lambda H: ([(abs(self.coef[k]*self.c[k]**2), self.c[k], 0) for k in range(len(self.c))] + [(2*H*abs(self.coef[k]*self.c[k]), self.c[k], 0) for k in range(len(self.c))]
-                       + [(H**2*abs(self.coef[k]), self.c[k], 0) for k in range(len(self.c))])
-        return self._unif(f, H)
-    def D2tu(self, H):
-        # sup_{|c|<=H} ||(t v e^{ct})2||_1 <= int (|t v2| + 2|v1| + 2H(|t v1| + |v|) + H^2 |t v|) e^{H|t|} dt
-        f = lambda H: ([(abs(self.coef[k]*self.c[k]**2), self.c[k], 1) for k in range(len(self.c))] + [(2*abs(self.coef[k]*self.c[k]), self.c[k], 0) for k in range(len(self.c))]
-                       + [(2*H*abs(self.coef[k]*self.c[k]), self.c[k], 1) for k in range(len(self.c))] + [(2*H*abs(self.coef[k]), self.c[k], 0) for k in range(len(self.c))]
-                       + [(H**2*abs(self.coef[k]), self.c[k], 1) for k in range(len(self.c))])
-        return self._unif(f, H)
-    def _edge2(self, H):
-        # sup_{|c|<=H} (|f2(L/2)| + |f2(-L/2)|), f = v e^{ct}: v = v1 = 0 at the ends, so f2(+-L/2) = v2(+-L/2) e^{+-cL/2}
-        L = self.L; tot = 0.0
-        for e in (L/2, -L/2): tot += abs(sum(self.coef[k]*self.c[k]**2*np.exp(self.c[k]*e) for k in range(len(self.c))))*np.exp(H*L/2)*(1 + 1e-12)
-        return tot
-    def D3u(self, H):
-        # sup_{|c|<=H} D3(c) <= int (|v3| + 3H|v2| + 3H^2|v1| + H^3|v|) e^{H|t|} dt + e^{HL/2}(|v2(L/2)| + |v2(-L/2)|)
-        f = lambda H: ([(abs(self.coef[k]*self.c[k]**3), self.c[k], 0) for k in range(len(self.c))] + [(3*H*abs(self.coef[k]*self.c[k]**2), self.c[k], 0) for k in range(len(self.c))]
-                       + [(3*H**2*abs(self.coef[k]*self.c[k]), self.c[k], 0) for k in range(len(self.c))] + [(H**3*abs(self.coef[k]), self.c[k], 0) for k in range(len(self.c))])
-        return self._unif(f, H) + self._edge2(H)
-    def D3tu(self, H):
-        # sup_{|c|<=H} D3t(c): (t f)3 = t f3 + 3 f2, f3 = sum_m C(3,m) c^m v^(3-m) e^{ct}; jumps (L/2)|f2(+-L/2)|
-        def f(H):
-            T = []
-            for k in range(len(self.c)):
-                kap, ck = abs(self.coef[k]), self.c[k]
-                for mdeg, cf in ((0, 1), (1, 3*H), (2, 3*H**2), (3, H**3)): T.append((cf*kap*abs(ck)**(3-mdeg), ck, 1))
-                for mdeg, cf in ((0, 1), (1, 2*H), (2, H**2)): T.append((3*cf*kap*abs(ck)**(2-mdeg), ck, 0))
-            return T
-        return self._unif(f, H) + (self.L/2)*self._edge2(H)
-    def K_err(self, u, hp):
-        """Absolute floating-point error bound for 2 K_v(u,hp) = 2 Re[vhat(w) vhat(-w)], w = u - i hp (eps = 2^-53).
-        vhat(w) = sum_k kappa_k E_k,  E_k = 2 sinh(z_k)/q_k,  q_k = c_k + i w,  z_k = q_k L/2.
-        Model: each real elementary function (exp/sinh/cosh/sin/cos) and each arithmetic operation has relative error <= 2 eps
-        (the C library guarantees < 1 ulp for these on the arguments used); complex sinh is sinh(x)cos(y) + i cosh(x)sin(y).
-        * argument: q_k is formed with one rounding, z_k = q_k L/2 with one more: |dz| <= 2.01 eps |z_k|;
-          |sinh(z+dz) - sinh(z)| <= |dz| cosh(|Re z| + |dz|)   (mean value on the segment, |cosh| <= cosh(Re));
-        * evaluation of sinh(z): each component carries relative error <= 7 eps, so the absolute error is
-          <= 7 eps sqrt(sinh^2 x cos^2 y + cosh^2 x sin^2 y) <= 7 eps cosh x;
-          total  |d sinh| <= eps (2.01|z| + 7) cosh(|Re z| + 3 eps |z|)  =: eps * S_k   (ABSOLUTE, valid near the zeros of sinh);
-        * division by q (one rounding of q, one of the quotient): |dE_k| <= 2.01 |d sinh|/|q_k| + 2.01 eps |E_k|
-            = eps [ 1.005 L S_k/|z_k| + 2.01 |E_k| ];
-          for |z_k| <= 1 the quotient sinh(z)/z is well conditioned (|sinh z| >= 0.8248|z|, |z coth z| <= 1.87) and the
-          relative bound  |dE_k| <= 16 eps |E_k|  is used instead (it is the smaller of the two there);
-          for |q_k| < 1e-12 the code returns L: |E_k - L| <= L|z_k|^2 cosh|z_k|/6 is added;
-        * the product kappa_k E_k and the 5 additions add <= 6 eps |kappa_k E_k| each term (crude).
-        Then |d vhat(w)| <= eps * S(w) and the product/real part add 3 eps relative."""
-        eps = 2.0**-53; w = np.asarray(u, dtype=float) - 1j*np.asarray(hp, dtype=float); L = self.L
-        def S(wv):
-            tot = 0.0
-            for k in range(len(self.c)):
-                qk = self.c[k] + 1j*wv; zk = qk*L/2; az = np.abs(zk); Ek = np.abs(self._E(qk, L)); kap = abs(self.coef[k])
-                Sk = (2.01*az + 7)*np.cosh(np.abs(zk.real) + 3*eps*az)
-                big = 1.005*L*Sk/np.maximum(az, 1e-300) + 2.01*Ek
-                small = 16*Ek + np.where(np.abs(qk) < 1e-12, L*az**2*np.cosh(az)/6/eps, 0.0)
-                dE = np.where(az <= 1, small, big)
-                tot = tot + kap*dE + 6*kap*Ek
-            return tot
-        v1, v2 = self.vhat(w), self.vhat(-w); d1, d2 = eps*S(w), eps*S(-w)
-        return 2*(np.abs(v1)*d2 + np.abs(v2)*d1 + d1*d2 + 3*eps*np.abs(v1)*np.abs(v2))
-    # ---- certified suprema over |c| <= H: grid maximum + Lipschitz correction in c, the Lipschitz constant being the
-    #      crude uniform bound of the c-derivative (d/dc of a norm of t^p f is the norm of t^{p+1} f) ----
-    def _dterms(self, p, n, H):
-        # terms bounding the n-th t-derivative of t^p v e^{ct} uniformly in |c| <= H:  d^n/dt^n [t^p e^{(c_k+c)t}]
-        # = sum_m C(n,m) p!/(p-m)! t^{p-m} (c_k+c)^{n-m} e^{(c_k+c)t},  |c_k+c| <= |c_k| + H
+        val += (L/2)*self._edge_val(cs)
+        return up(val, 4)
+    # ---- Lipschitz constants in c of the Fourier constants (Lemma 5.2) ------------------------------------------------
+    # For |c| <= H:  d^n/dt^n (t^p v e^{ct}) = sum_m C(n,m) c^m e^{ct} d^{n-m}/dt^{n-m}(t^p v)  (Leibniz), and e^{ct} <= e^{Ht} + e^{-Ht},
+    # so  sup_{|c|<=H} ||d^n(t^p v e^{ct})||_1 <= sum_{s=+-H} sum_m C(n,m) H^m || d^{n-m}(t^p v) e^{st} ||_1 ,
+    # each norm being that of a REAL function; nothing is assumed about cancellation between the exponentials of v.
+    def _dpoly_terms(self, p, j, s_):
+        """terms of  d^j/dt^j (t^p v) * e^{s t}:  d^j (t^p e^{ck t}) = sum_i C(j,i) p!/(p-i)! t^{p-i} ck^{j-i} e^{ck t}"""
         from math import comb, factorial
         T = []
         for k in range(len(self.c)):
-            kap, ck = abs(self.coef[k]), self.c[k]
-            for m in range(0, min(p, n) + 1):
-                T.append((kap*comb(n, m)*(factorial(p)//factorial(p - m))*(abs(ck) + H)**(n - m), ck, p - m))
+            for i in range(0, min(p, j) + 1):
+                T.append((self.coef[k]*comb(j, i)*(factorial(p)//factorial(p - i))*self.c[k]**(j - i), self.c[k] + s_, p - i))
         return T
-    def _unifd(self, p, n, H): return self._unif(lambda H: self._dterms(p, n, H), H)
+    def _lipc(self, p, n, H):
+        """sup_{|c|<=H} || d^n/dt^n (t^p v e^{ct}) ||_1  (rigorous upper bound)"""
+        from math import comb
+        tot = 0.0
+        for s_ in (H, -H):
+            for m in range(0, n + 1):
+                tot += comb(n, m)*H**m*self._rignorm(self._dpoly_terms(p, n - m, s_))
+        return up(tot, 2*n + 6)
+    def _edge2(self, H):
+        # sup_{|c|<=H} (|f2(L/2)| + |f2(-L/2)|), f = v e^{ct}: v = v1 = 0 at the ends, so f2(+-L/2) = v2(+-L/2) e^{+-cL/2}
+        return up(self._edge_val(self.c)*np.exp(H*self.L/2), 4)
     def _supc(self, fn, lipu, H, ngrid=41):
-        cs = np.linspace(-H, H, ngrid); dc = cs[1] - cs[0]
-        return max(fn(c) for c in cs) + (dc/2)*lipu
+        cs = np.linspace(-H, H, ngrid); dc = (cs[1] - cs[0])*(1 + 1e-12)
+        return up(max(fn(c) for c in cs) + (dc/2)*lipu, 4)
     def N1s(self, H): return max(self.N1(H), self.N1(-H))          # convex in c
     def T1s(self, H): return max(self.T1(H), self.T1(-H))          # convex in c
-    def D2s(self, H): return self._supc(self.D2, self._unifd(1, 2, H), H)
-    def D2ts(self, H): return self._supc(self.D2t, self._unifd(2, 2, H), H)
-    def D3s(self, H): return self._supc(self.D3, self._unifd(1, 3, H) + (self.L/2)*self._edge2(H), H)
-    def D3ts(self, H): return self._supc(self.D3t, self._unifd(2, 3, H) + (self.L/2)**2*self._edge2(H), H)
+    # c-derivatives: D2 -> ||(t v e^{ct})2||, D2t -> ||(t^2 v e^{ct})2||, D3 -> ||(t v e^{ct})3|| + (L/2) edge, D3t -> ||(t^2 v e^{ct})3|| + (L/2)^2 edge
+    def D2s(self, H): return self._supc(self.D2, self._lipc(1, 2, H), H)
+    def D2ts(self, H): return self._supc(self.D2t, self._lipc(2, 2, H), H)
+    def D3s(self, H): return self._supc(self.D3, self._lipc(1, 3, H) + (self.L/2)*self._edge2(H), H)
+    def D3ts(self, H): return self._supc(self.D3t, self._lipc(2, 3, H) + (self.L/2)**2*self._edge2(H), H)
     def T2(self, hp):
         return self._rignorm(self._terms(hp, 2))
     def Cv(self, hmax=0.5, ngrid=41):
-        """C_v >= sup_{|c| <= hmax} D2(c): grid maximum + Lipschitz correction |D2(c)-D2(c')| <= |c-c'| sup_c D2t(c),
-        with sup_c D2t(c) <= D2t(hmax) + D2t(-hmax)  (each term of (t v e^{ct})'' is bounded by its values at c = +-hmax
-        after taking absolute values and e^{ct} <= e^{hmax t} + e^{-hmax t})."""
-        cs = np.linspace(-hmax, hmax, ngrid); dc = cs[1] - cs[0]
-        m = max(self.D2(c) for c in cs)
-        lip = self._rignorm_abs_terms(hmax)
-        return m + (dc/2)*lip
-    def _rignorm_abs_terms(self, hmax):
-        """int ( |(tv)''| + 2 hmax |(tv)'| + hmax^2 |tv| ) e^{hmax |t|} dt  <=  sum over s=+-hmax of the three norms at shift s"""
-        tot = 0.0
-        for sgn in (+1.0, -1.0):
-            s_ = sgn*hmax
-            tot += self._rignorm([(self.coef[k]*self.c[k]**2, self.c[k]+s_, 1) for k in range(len(self.c))] + [(2*self.coef[k]*self.c[k], self.c[k]+s_, 0) for k in range(len(self.c))])
-            tot += 2*hmax*self._rignorm([(self.coef[k]*self.c[k], self.c[k]+s_, 1) for k in range(len(self.c))] + [(self.coef[k], self.c[k]+s_, 0) for k in range(len(self.c))])
-            tot += hmax**2*self._rignorm(self._terms(s_, 1))
-        return tot
+        """C_v >= sup_{|c| <= hmax} D2(c): grid maximum + (dc/2) * sup_c ||(t v e^{ct})2||_1 (Lipschitz constant in c, Lemma 5.2)."""
+        cs = np.linspace(-hmax, hmax, ngrid); dc = (cs[1] - cs[0])*(1 + 1e-12)
+        return up(max(self.D2(c) for c in cs) + (dc/2)*self._lipc(1, 2, hmax), 4)
 def pair_null_family(h, L, hfacs=(0.5,1.0,1.5,2.0,3.0,4.0), Lfacs=(1.0,0.8,0.6,0.4)):
     """test functions v = (cosh(h_j t) + b sinh(h_j t)) cos^2 with vhat(-ih) vhat(+ih) = 0 (pair-null at depth h)."""
     fam = []
@@ -295,18 +335,31 @@ def sieve_prime_powers(N):
     n = np.concatenate(pp); Lam = np.concatenate(lam)
     o = np.argsort(n); return n[o].astype(float), Lam[o]
 
+def eps_phase(g0, r=5e-4):
+    """bound for |theta~ - theta| of ddphase.cos_phase (Section 8.1): anchor rounded to double (u 2pi), final rounding of the
+    reduced dd phase (u 2pi), and <= 64 u^2 (g0 r) for the <= 30 double-double operations on quantities of size <= g0 r(1+r)
+    (Dekker products are exact; each two_sum/quick_two_sum based addition loses <= 3u^2 of its operands, each dd product
+    <= 5u^2 relative), plus the 50-digit anchor (1e-45 g0 log n, negligible)."""
+    return 1.01*(4*np.pi*U_RND + 64*U_RND**2*g0*r + 1e-45*g0*60)
+
 class PrimeSide:
     """holds Lambda(n)/sqrt(n) and log n for n <= e^L (or a pre-binned measure); evaluates W_prime(v, g0).
     For a centre g0 the prime side is first binned:  M_b = sum_n w_n cos(g0 log n) * (linear hat weights of log n
-    on the grid x_b = b dx);  then  W_prime(v) = -2 sum_b M_b a_v(x_b)  is exactly  -2 sum_n w_n cos(g0 log n) a_v^{lin}(log n)
-    with a_v^{lin} the piecewise-linear interpolant, whose error is <= (dx^2/8) ||v'||_2^2 per term."""
-    def __init__(self, L, n=None, Lam=None, dx=2e-5):
+    on the grid x_b = b dx);  then  W_prime(v) = -2 sum_b M_b g_v(x_b)  is exactly  -2 sum_n w_n cos(g0 log n) g_v^{lin}(log n)
+    with g_v^{lin} the piecewise-linear interpolant, whose error is <= (dx^2/8) ||v'||_2^2 per term.  W_prime returns a
+    certified error bound under the floating-point model (F) (Section 8.5)."""
+    def __init__(self, L, n=None, Lam=None, dx=2e-5, chunk=4_000_000):
         self.L = L; self.dx = dx; self.nb = int(np.ceil(L/dx)) + 2
-        self.wsum = None; self._meas = {}
+        self.wsum = None; self._meas = {}; self.chunk = chunk; self.A = None; self.nchunks = 1; self.xmax = L
         if n is not None:
             self.n = np.asarray(n, dtype=float); self.logn = np.log(self.n); self.w = Lam/np.sqrt(self.n); self.wsum = float(np.sum(np.abs(self.w)))
-    def bin_measure(self, g0, chunk=4_000_000):
-        M = np.zeros(self.nb)
+            self.nchunks = int(np.ceil(len(self.n)/chunk)) + 1
+            self.A = np.zeros(self.nb)                       # binned |w| (no phase): gives the effective weight sums per support
+            for i0 in range(0, len(self.logn), chunk):
+                x = self.logn[i0:i0+chunk]; m = x < self.L; self.accumulate(self.A, x[m], np.abs(self.w[i0:i0+chunk][m]))
+            self.Acum = np.cumsum(self.A)
+    def bin_measure(self, g0):
+        M = np.zeros(self.nb); chunk = self.chunk
         for i in range(0, len(self.logn), chunk):
             x = self.logn[i:i+chunk]; m = x < self.L; x = x[m]
             ww = self.w[i:i+chunk][m]*cos_phase(self.n[i:i+chunk][m], g0)
@@ -320,37 +373,49 @@ class PrimeSide:
             if len(self._meas) > 4: self._meas.clear()
             self._meas[g0] = self.bin_measure(g0)
         return self._meas[g0]
-    def set_measure(self, g0, M, wsum):
-        self._meas[g0] = M; self.wsum = wsum
+    def set_measure(self, g0, M, wsum, nchunks=1, xmax=None):
+        self._meas[g0] = M; self.wsum = wsum; self.nchunks = nchunks; self.xmax = xmax if xmax is not None else self.L
+    def wsum_eff(self, Lv):
+        """sum of |w_n| over the n whose hat weights touch a node x_b < Lv (only these see a nonzero g_v^{lin})"""
+        if self.A is None: return self.wsum
+        b = min(int(np.ceil(Lv/self.dx)) + 2, self.nb - 1); return up(float(self.Acum[b]), 4)
     def W_prime(self, v, g0):
-        M = self.measure(g0)
-        xg = np.arange(self.nb)*self.dx; m = xg < v.L
-        val = -2.0*float(np.sum(M[m]*v.autocorr(xg[m])))
-        eps_phase = 5e-13 if g0 > 1e15 else 2e-15
-        err = 2*self.wsum*((self.dx**2/8)*v.dnorm2() + (eps_phase + 2e4*2.0**-53)*v.norm2())
+        M = self.measure(g0); dx = self.dx
+        xg = np.arange(self.nb)*dx; m = xg < v.L
+        gx = v.autocorr(xg[m]); Mm = M[m]
+        val = -2.0*float(np.sum(Mm*gx))
+        n2 = v.norm2_up(); d2 = v.dnorm2_up(); ws = self.wsum_eff(v.L)
+        Nmax = 2*dx*np.exp(self.xmax + dx)*(1 + dx) + 2                 # integers n with log n in a bin's support
+        e_int = 2*ws*(dx**2/8)*d2                                      # interpolation
+        e_w = 2*ws*n2*((ETA + 2*U_RND) + (ETA + eps_phase(g0)) + 3*U_RND)   # Lambda(n)/sqrt n, cos(theta~), products
+        e_pos = 2*ws*np.sqrt(n2*d2)*((ETA + 2*U_RND)*self.xmax*1.01 + U_RND*v.L)   # log n and node roundings (|g'| <= ||v|| ||v'||)
+        e_acc = 2*ws*n2*gam(int(Nmax) + 2*self.nchunks + 4)               # bin accumulation (sequential sums)
+        e_g = 2*float(np.sum(np.abs(Mm)*v.autocorr_err(xg[m])))          # evaluation of g_v at the nodes
+        e_dot = 2*gam(len(Mm) + 2)*float(np.sum(np.abs(Mm*gx)))          # final dot product
+        err = up(e_int + e_w + e_pos + e_acc + e_g + e_dot, 10)
+        self.last_err = dict(interp=e_int, weights=e_w, position=e_pos, accum=e_acc, g_eval=e_g, dot=e_dot)
         return val, err
 
 def W_arch(v, g0, kind='zeta'):
     """(1/2pi) int |vhat(u)|^2 Psi(g0+u) du with Psi(r) = Re psi(1/4+ir/2) - log pi (zeta) or
        Re psi(3/4+ir/2) + log(5/pi) (DH).  Exact value Psi(g0)||v||_2^2 plus an error bounded through
-       |Psi'| <= 1/|s| <= 2/g0 on |u| <= g0/2 and |Psi'| <= 10 elsewhere (mean value theorem, Plancherel,
-       Cauchy-Schwarz:  (1/2pi) int |u||vhat|^2 <= ||v||_2 ||v'||_2)."""
+       |Psi'| <= 3/|r| on |u| <= g0/2 and |Psi'| <= 10 elsewhere (Lemma 8.1), plus the floating-point errors."""
     import mpmath as _mp; _mp.mp.dps = 30
     if kind == 'zeta': Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi))
     else:              Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi))
-    n2 = v.norm2(); d2 = v.dnorm2()
-    err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + 1e-14*n2
-    return Psi*n2, err
+    n2c = v.norm2(); n2 = v.norm2_up(); d2 = v.dnorm2_up()
+    err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + abs(Psi)*float(v.autocorr_err(np.array([0.0]))[0]) + 3*U_RND*abs(Psi)*n2
+    return Psi*n2c, up(err, 12)
 
 def W_poles(v, g0):
     """Ghat(i/2) + Ghat(-i/2) = 2 Re[ vhat(i/2 - g0) vhat(g0 - i/2) ]; returned as (0, rigorous bound)
        since |vhat(i/2 - g0)| <= D2(1/2)/g0^2 and |vhat(g0 - i/2)| <= D2(-1/2)/g0^2."""
-    return 0.0, 2*v.D2(0.5)*v.D2(-0.5)/g0**4
+    return 0.0, up(2*v.D2(0.5)*v.D2(-0.5)/g0**4, 6)
 
 def W_total(v, g0, ps, kind='zeta'):
     wp, wpe = ps.W_prime(v, g0); wa, wae = W_arch(v, g0, kind=kind)
     wpol, wpole = W_poles(v, g0) if kind == 'zeta' else (0.0, 0.0)
-    return wp + wa + wpol, wpe + wae + wpole, dict(prime=wp, arch=wa, poles=wpol, err_prime=wpe, err_arch=wae, err_poles=wpole)
+    return wp + wa + wpol, up(wpe + wae + wpole, 4), dict(prime=wp, arch=wa, poles=wpol, err_prime=wpe, err_arch=wae, err_poles=wpole)
 
 # ----------------------------------------------------------------------------------------------
 # zero side (validation only)
@@ -390,7 +455,7 @@ def tail_bound(v, g0, U, hmax=0.5, kind='zeta', S_H=3.0):
     # boundary at |u| = g0/2 (left side) and all zeros with |u| >= g0/2: count <= N(3 g0/2) + mirror
     far = 16*C**2*np.log(g0/2)/g0**3                                   # (iii) |gamma| < g0/2
     far += (32*C**2/(27*g0**3))*(np.log(1.5*g0)/3 + 1/9)                  # (iv) gamma <= -g0/2:  4C^2 int_{g0/2}^inf t log t (t+g0)^-5 dt
-    return main + Sterm + far, C
+    return up(main + Sterm + far, 40), C
 
 # ----------------------------------------------------------------------------------------------
 # certified domination on the line, |u| <= U
