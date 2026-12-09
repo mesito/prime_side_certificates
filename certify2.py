@@ -35,7 +35,7 @@ def dictionary(Lc, L, yrefs=(1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0), hfacs=(0.5, 1.0
 
 class Centre:
     """all prime-side quantities of the dictionary at one centre"""
-    def __init__(self, ps, g0, Lc, L, U=30.0, kind='zeta', S_H=3.0, fam=None, lab=None, verbose=True, hmax=0.5):
+    def __init__(self, ps, g0, Lc, L, U=30.0, kind='zeta', S_H=(0.5, 10.0), fam=None, lab=None, verbose=True, hmax=0.5):
         t0 = time.time()
         self.ps, self.g0, self.Lc, self.L, self.U, self.kind, self.hmax = ps, g0, Lc, L, U, kind, hmax
         self.fam, self.lab = (fam, lab) if fam is not None else dictionary(Lc, L)

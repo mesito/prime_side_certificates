@@ -482,20 +482,22 @@ def zero_sum(v, zeros, g0, offline=(), U=None):
 # ----------------------------------------------------------------------------------------------
 # tail bound for all zeros with |gamma - g0| > U  (unconditional: RvM + explicit S bound)
 # ----------------------------------------------------------------------------------------------
-def tail_bound(v, g0, U, hmax=0.5, kind='zeta', S_H=3.0):
+def tail_bound(v, g0, U, hmax=0.5, kind='zeta', S_H=(0.5, 10.0)):
     """Rigorous bound for  sum over all zeros rho (on or off the line, 0 <= |Re rho - 1/2| <= hmax) with
     |gamma - g0| > U  of  |contribution of rho to the explicit formula|.
     Per zero: |K_v(u,h')| <= B(u) := C^2/u^4,  C = max_{|h'| <= hmax} ||(v e^{h' t})''||_1  (two integrations by parts).
     Zeros with |u| <= g0/2 are counted with N(t) = (t/2pi)log(t/2pi e) + 7/8 + S(t) + rho(t), |S| <= S_max(t)
     (Ismail, Thm 1.1 row 2, all t >= e), |rho(t)| <= rho_max(t); zeros with |u| > g0/2 (including the mirror
-    ordinates gamma < 0) crudely by N(t) <= t log(t+10).  For DH the density is log(5t/2pi)/(2pi) and
-    |S_H| <= S_H is an explicit HYPOTHESIS of the control section."""
+    ordinates gamma < 0) crudely by N(t) <= t log(t+10).  For DH the density is log(5t/2pi)/(2pi) and the error of the
+    zero count is bounded by the explicit HYPOTHESIS 11.1 of the control section, |E_f(t)| <= A log t + B (t >= 10),
+    S_H = (A, B): sup over the window edge A log(g0+U) + B, and growth A log((g0+u)/(g0+U)) <= A u/g0 on the right."""
     C = v.Cv(hmax)
     B = lambda u: C**2/u**4
     if kind == 'zeta':
         dens = np.log((g0+U)/(2*np.pi))/(2*np.pi); Sm = E_max(g0+U); rh = 0.0; dS = 0.3
     else:
-        dens = np.log(5*(g0+U)/(2*np.pi))/(2*np.pi); Sm = S_H; rh = 0.0; dS = 0.0
+        A_H, B_H = S_H
+        dens = np.log(5*(g0+U)/(2*np.pi))/(2*np.pi); Sm = A_H*np.log(g0 + U) + B_H; rh = 0.0; dS = A_H
     # smooth part, both sides:  int_U^{g0/2} B(u) [dens + u/(2 pi g0)] du  (log((g0+u)/2pi) <= 2pi dens + u/g0)
     main = 2*(dens*C**2/(3*U**3) + C**2/(2*np.pi*g0*2*U**2))
     # S + rho part (Stieltjes, integration by parts, B decreasing): sup|E| (B(U) + int |B'|) = 2 sup|E| B(U)

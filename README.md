@@ -1,4 +1,4 @@
-# Prime-side certificates against off-line zeros — companion code and results (v11)
+# Prime-side certificates against off-line zeros — companion code and results (v12)
 
 Companion repository of *Prime-side certificates against off-line zeros of the Riemann zeta function:
 sign-structured test functions in the Weil explicit formula* (M. Ismail, Technical University of Sofia, December 2026).
@@ -79,9 +79,16 @@ decimal value.
     python3 -P dh_control.py; python3 -P validate_E2.py
     python3 -P plot_union.py; python3 -P gen_tables.py; python3 -P gen_strip.py; python3 -P gen_dh.py
 
-The results of the paper (v11) correspond to the release tagged `v11`. `MANIFEST.sha256` lists the SHA-256 of every file
+The results of the paper (v12) correspond to the release tagged `v12`. `MANIFEST.sha256` lists the SHA-256 of every file
 of the release; the SHA-256 of `MANIFEST.sha256` itself is printed in Section 13 of the paper. The SHA-256 of the binned
 measure at 10²¹ is recorded in `results/measure_1e21_a0.5.json` and checked by the verifier.
+
+## Changes from v11
+
+* Davenport–Heilbronn control: Hypothesis 11.1 now allows logarithmic growth, |E_f(t)| ≤ 0.5 log t + 10 for t ≥ 10
+  (v11: |E_f(t)| ≤ 3 for all t, which the O(log t) theorem does not justify); `wdcert.tail_bound(kind='dh')` uses
+  0.5 log(γ₀+U) + 10 and the growth 0.5 u/γ₀; `dh_control.py` records the observed E_f on [10, 400] and was rerun.
+* The certificates for ζ are untouched (two files re-verified bitwise identical).
 
 ## Changes from v10
 
