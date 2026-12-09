@@ -1,0 +1,30 @@
+{
+ "dataset": "E2",
+ "alpha": 0.9,
+ "idx": 386359,
+ "kind": "strip",
+ "g0": 8436261499.928301,
+ "Lc": 21.01792803076803,
+ "L": 18.91613522769123,
+ "U": 30.0,
+ "prime_side": {
+  "measure": "ieee_measure_E2_386359",
+  "sha256_M": "0926854273ab3cbe3d69b462b0334192fce9ac979b6a0bf8d2eda86eda57787a",
+  "n_prime_powers": 9194432,
+  "N": 164124398,
+  "eps_c": 5.444327384928998e-15,
+  "Kbin": 5026
+ },
+ "verifier": "arb_verify.py v13 (ball arithmetic)",
+ "U1": 12.0,
+ "h1": 0.325,
+ "h1_exact": "0x1.4cccccccccccdp-2",
+ "Nbar": 165.03103502672417,
+ "q_far": 82.0,
+ "lp_infeasible": [
+  8.0,
+  10.0
+ ],
+ "certs": [],
+ "time": 0.020498991012573242
+}

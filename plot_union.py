@@ -2,14 +2,15 @@
 import json, numpy as np, os
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 HERE = os.path.dirname(os.path.abspath(__file__))
+VDIR = os.environ.get('VERIFIED_DIR', 'verified_arb')     # the tables of the paper come from the ball-arithmetic verifier
 recs = {}
 for a in (0.9, 0.75, 0.5):
-    fn = os.path.join(HERE, f'verified/verified4_E2_a{a}_386359.json')
+    fn = os.path.join(HERE, VDIR, f'verified4_E2_a{a}_386359.json')
     if os.path.exists(fn) and os.path.exists(fn.replace('.json', '_union.npy')): recs[a] = json.load(open(fn))
 fig, axs = plt.subplots(1, len(recs), figsize=(4.2*len(recs), 3.4), sharey=True)
 if len(recs) == 1: axs = [axs]
 for ax, (a, r) in zip(axs, sorted(recs.items(), reverse=True)):
-    Lc = r['Lc']; U0 = np.load(os.path.join(HERE, f'verified/verified4_E2_a{a}_386359_union.npy'))      # cells [i,i+1]2^-10 x [j,j+1]2^-10, u >= 0
+    Lc = r['Lc']; U0 = np.load(os.path.join(HERE, VDIR, f'verified4_E2_a{a}_386359_union.npy'))      # cells [i,i+1]2^-10 x [j,j+1]2^-10, u >= 0
     du = r['region']['cell']; nu, nh = U0.shape
     U = np.concatenate([U0[::-1], U0]); ue = np.concatenate([-np.arange(nu, 0, -1)*du, np.arange(0, nu + 1)*du])
     he = np.arange(nh + 1)*du

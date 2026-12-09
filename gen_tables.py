@@ -5,6 +5,7 @@ margin DOWN and every printed defect D UP, so that no printed number claims more
 import json, glob, os, numpy as np
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, 'tex/'); os.makedirs(OUT, exist_ok=True)
+VDIR = os.environ.get('VERIFIED_DIR', 'verified_arb')     # the tables of the paper come from the ball-arithmetic verifier
 def rnd(x, d, mode):
     q = Decimal(1).scaleb(-d); return str(Decimal.from_float(float(x)).quantize(q, rounding=mode))
 def up_(x, d=3): return rnd(x, d, ROUND_CEILING)        # for lower ends of certified sets and for D
@@ -18,6 +19,13 @@ def sci_up(x):
 def measure_sentence(r21):
     """what the verifier did with the 10^21 measure, from the verified files (never asserted beyond them)"""
     ps = r21[0]['prime_side'] if r21 else {}
+    if str(ps.get('measure', '')).startswith('ieee_measure'):
+        t = (f"The verifier in ball arithmetic uses the measure built from the primes by \\texttt{{ieee\\_measure.py}} with the IEEE basic operations "
+             f"({thin(ps['n_prime_powers'])} prime powers, nodes $b\\,2^{{-16}}$), whose SHA-256 it checks (Section~\\ref{{sec:arb}}).")
+        fp = os.path.join(HERE, 'verified', 'verified4_1e21_a0.5_None.json')
+        if os.path.exists(fp):
+            t += ' ' + measure_sentence([json.load(open(fp))]).replace('The verifier', 'The floating-point verifier', 1)
+        return t
     if ps.get('measure_source') == 'rebuilt from the primes':
         t = (f"The verifier rebuilt the measure from the {thin(ps['nprimes'])} primes and used the rebuilt one; ")
         if ps.get('max_abs_diff_vs_stored') == 0.0 and ps.get('rebuilt_sha256') == ps.get('measure_sha256'):
@@ -37,7 +45,7 @@ def scan_ok(r):
     ys = [s for s in r['scan'] if s['y0'] >= (r['ystar'] if r['ystar'] is not None else 1e9) - 1e-12]
     return [s['y0'] for s in ys if s['lp_feasible'] and not s['excluded']], [s['y0'] for s in ys if not s['lp_feasible']]
 
-rows = [json.load(open(fn)) for fn in sorted(glob.glob(os.path.join(HERE, 'verified/verified4_*.json')))]
+rows = [json.load(open(fn)) for fn in sorted(glob.glob(os.path.join(HERE, VDIR, 'verified4_*.json')))]
 by = {}
 for r in rows: by.setdefault(r['dataset'], []).append(r)
 allc = [c for r in rows for c in r['certs']]; good = [c for c in allc if c.get('excluded')]
@@ -46,7 +54,7 @@ json.dump(dict(n_certified=len(good), n_stored=len(allc), min_slack=min(c['slack
 
 g0short = lambda g: '$10^{21}$' if g >= 1e20 else f'{g:.3f}'
 with open(OUT + 'tab_summary.tex', 'w') as fh:
-    fh.write(r"\begin{table}[ht]\centering\footnotesize\caption{Smallest certified depth $y^\ast$ ($h_0=y^\ast/\cL$) at $u_0=0$, by height and prime cutoff $\alpha$ (isolated form, Theorem~\ref{thm:main}\ref{it:a}; all values from the verifier, Section~\ref{sec:comp}); mech.\ P: pure negative certificate (Corollary~\ref{cor:pos}, $n_+=0$), Q: mixed certificate with positive weights (of the kind of Corollary~\ref{cor:quad}, not necessarily a single quadrupole kernel); ``all above'': every grid value $y_0\ge y^\ast$ certified. The grid rows certify the grid depths only; continuous statements are in Table~\ref{tab:region}.}\label{tab:summary}" "\n"
+    fh.write(r"\begin{table}[ht]\centering\footnotesize\caption{Smallest certified depth $y^\ast$ ($h_0=y^\ast/\cL$) at $u_0=0$, by height and prime cutoff $\alpha$ (isolated form, Theorem~\ref{thm:main}\ref{it:a}; all values from the verifier in ball arithmetic, Section~\ref{sec:arb}); mech.\ P: pure negative certificate (Corollary~\ref{cor:pos}, $n_+=0$), Q: mixed certificate with positive weights (of the kind of Corollary~\ref{cor:quad}, not necessarily a single quadrupole kernel); ``all above'': every grid value $y_0\ge y^\ast$ certified. The grid rows certify the grid depths only; continuous statements are in Table~\ref{tab:region}.}\label{tab:summary}" "\n"
              r"\begin{tabular}{@{}llrrrrrl@{}}\toprule height & $\gamma_0$ & $\alpha$ & $e^{L}$ & $y^\ast$ & $h_0$ & slack at $y^\ast$ & mech. / all above \\ \midrule" "\n")
     for ds in ('E2', 'E3', 'B', '1e21'):
         for r in sorted(by.get(ds, []), key=lambda r: (-r['alpha'], r['g0'])):
@@ -98,7 +106,7 @@ with open(OUT + 'tab_1e21.tex', 'w') as fh:
 
 regs = [r for r in rows if r.get('region')]
 with open(OUT + 'fig_region.tex', 'w') as fh:
-    fh.write(r"For the first centre of each data set and the values of $\alpha$ in Table~\ref{tab:region} (and only for these) the excluded regions $\cR_a$ of all certified $a$ (one per grid depth) were computed by the verifier on $0\le u\le1$ (by the symmetry $D_a(-u,h')=D_a(u,h')$ this covers $|u|\le1$), $0\le h'\le\tfrac12$, with cells of side $2^{-10}$ whose endpoints are exact dyadic numbers, the Lipschitz constants of Lemma~\ref{lem:lipD} (suprema over the dyadic block of width $2^{-6}$ in $h'$ containing the cell) and a uniform rounding bound of Section~\ref{sec:fp}, and their union taken. Table~\ref{tab:region} reports the depth intervals covered on the vertical line $u=0$ and the largest interval $|u|\le u^\ast$ on which \emph{every} depth $0<h'<\tfrac12$ is excluded (endpoints rounded inward)." "\n")
+    fh.write(r"For the first centre of each data set and the values of $\alpha$ in Table~\ref{tab:region} (and only for these) the excluded regions $\cR_a$ of all certified $a$ (one per grid depth) were computed by the floating-point verifier on $0\le u\le1$ (by the symmetry $D_a(-u,h')=D_a(u,h')$ this covers $|u|\le1$), $0\le h'\le\tfrac12$, with cells of side $2^{-10}$ whose endpoints are exact dyadic numbers, the Lipschitz constants of Lemma~\ref{lem:lipD} (suprema over the dyadic block of width $2^{-6}$ in $h'$ containing the cell) and a uniform rounding bound of Section~\ref{sec:fp} (every cell was confirmed in ball arithmetic, Section~\ref{sec:arb}), and their union taken. Table~\ref{tab:region} reports the depth intervals covered on the vertical line $u=0$ and the largest interval $|u|\le u^\ast$ on which \emph{every} depth $0<h'<\tfrac12$ is excluded (endpoints rounded inward)." "\n")
     fh.write(r"\begin{table}[ht]\centering\small\caption{Union of the excluded regions of the certified $a$'s (Theorem~\ref{thm:main}\ref{it:c}), for the centres listed only.}\label{tab:region}" "\n"
              r"\begin{tabular}{@{}llrll@{}}\toprule height & $\gamma_0$ & $\alpha$ & depths excluded at $u=0$ & $u^\ast$ (all depths for $|u|\le u^\ast$) \\ \midrule" "\n")
     for r in sorted(regs, key=lambda r: (r['L'] / r['alpha'], -r['alpha'])):

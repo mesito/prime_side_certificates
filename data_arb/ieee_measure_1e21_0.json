@@ -1,0 +1,19 @@
+{
+ "dataset": "1e21",
+ "key": "0",
+ "g0": "0x1.b1ae4d6e2ef50p+69",
+ "Lmax": "0x1.74219b81ad9b7p+4",
+ "N": 12615662610,
+ "dx": "0x1.0000000000000p-16",
+ "nbins": 1524252,
+ "n_prime_powers": 568066923,
+ "nchunks": 755,
+ "eps_x": 2.633823053221725e-15,
+ "eps_w": 3.4416913763379854e-16,
+ "eps_cos": 3.3306690738754696e-15,
+ "r_block": 0.0005,
+ "sha256_M": "aeed72129505f92b33a8837df1f6cea8788d43ca6269399189dabec7ed9392bf",
+ "sha256_A": "f939846edad89a8b87db15a8b3478e12f9b0fdfae3d160a77156efbf8388cba4",
+ "builder": "ieee_measure.py (IEEE basic operations only; anchors in Arb)",
+ "time": 887.9686057567596
+}

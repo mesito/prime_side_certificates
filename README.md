@@ -1,4 +1,4 @@
-# Prime-side certificates against off-line zeros — companion code and results (v12)
+# Prime-side certificates against off-line zeros — companion code and results (v13)
 
 Companion repository of *Prime-side certificates against off-line zeros of the Riemann zeta function:
 sign-structured test functions in the Weil explicit formula* (M. Ismail, Technical University of Sofia, December 2026).
@@ -10,9 +10,35 @@ All paths below are relative to this folder. Python ≥ 3.11, `pip install -r re
     generator: LP over a dictionary  ──►  results/  ──► export_certs.py ──►  certificates/  (self-contained: kernel
                                                                               parameters and weights as hex floats)
                                                                                     │
-    LP-independent verifier (verify_cert.py, reads only certificates/)      ──►  verified/  ──►  tables of the paper
+    ball-arithmetic verifier (ieee_measure.py + arb_kernel.py + arb_verify.py,
+                              reads only certificates/, no hypothesis (F))  ──►  verified_arb/  ──►  tables of the paper
+    floating-point verifier (verify_cert.py, reads only certificates/,
+                              under hypothesis (F))                          ──►  verified/     (same verdicts)
 
-The tables are generated from `verified/` only. The verifier does not import the dictionary or the linear programme: it
+The tables are generated from `verified_arb/` only (set `VERIFIED_DIR=verified` to generate them from the floating-point
+verifier). Neither verifier imports the dictionary or the linear programme, and the two share no code.
+
+### Ball-arithmetic verifier (v13)
+
+`ieee_measure.py` builds, for each centre, the prime measure M_b = Σ_n fl(w̃_n c̃_n hat_b(x̃_n)) and the weights
+A_b = Σ_n fl(w̃_n hat_b(x̃_n)) on the nodes x_b = b·2⁻¹⁶ with the IEEE-754 basic operations only (+, −, ×, /, √): no libm
+function is called. The anchors log n_k and γ₀ log n_k mod 2π of each block are Arb enclosures; log(1+x), the phase and its
+reduction are double-word algorithms with proved bounds; cos of the reduced phase is a Taylor polynomial (degrees 18/19)
+after a reduction by π/2, |c̃ − cos r| ≤ 30u; w̃_n = fl(x̃_p / fl(√n)), |w̃_n − w_n| ≤ 3.1u·w_n; |x̃_n − log n| ≤ 1.02uL + 10⁻²⁸.
+The arrays are written to `data_arb/ieee_measure_<ds>_<idx>_{M,A}.npy` with their metadata and SHA-256 in
+`data_arb/ieee_measure_<ds>_<idx>.json`; the build is deterministic, and `arb_verify.py` refuses an array whose SHA-256
+differs from the metadata.
+
+`arb_kernel.py` implements the closed forms anew in Arb (v̂, K_v, ‖v‖₂, ‖v′‖₂, every L¹ norm with a second-order
+enclosure on 512 subintervals, the suprema over |c| ≤ H of Lemma 5.2, C_v). `arb_verify.py` computes the prime sums
+through exponential moments of the measure (μ(β) = Σ_b M_b e^{βb·dx}, μ₁ = Σ_b b M_b e^{βb·dx}, four polynomial
+evaluations per kernel), the error of the measure (Section 8.6 of the paper), Ψ(γ₀) with Arb's digamma, the arch and pole
+terms, the tails (Lemma 4.1), the on-line cells, the target inequality, the sub-strip boundary cells, the capacities and
+the depth coverage, all in ball arithmetic on the same dyadic cells as the floating-point verifier. For the regions of
+Table 5 it confirms, by a quadtree from 2⁻⁵ to the cells 2⁻¹⁰, the cells claimed in `verified/*_union.npy`.
+Assumptions: correctness of Arb/python-flint and of the IEEE-754 basic operations (and of hardware and software in general).
+
+The floating-point verifier `verify_cert.py` is kept as a second, faster check. The verifier does not import the dictionary or the linear programme: it
 builds each kernel from its four defining doubles (a, b, h, L), recomputes the prime side from the primes with certified
 error bounds (at 10^21 the binned measure, rebuilt from the primes with `--rebuild-measure`), the tails, the on-line
 domination (adaptive cells), the target inequality with the rounding bound, the excluded regions, and for sub-strip
@@ -23,7 +49,8 @@ implementation of the formulas.
 All cells have exact dyadic endpoints (they tile the intervals without gaps; no merging tolerance). All printed endpoints
 of certified sets are rounded inward, slacks and margins down.
 
-The analytic theorem is unconditional. The numerical certificates are proofs under hypothesis (F) of Section 8.5:
+The analytic theorem is unconditional. The numerical certificates are proved by the ball-arithmetic verifier, without
+hypothesis (F). The floating-point verifier `verify_cert.py` is a proof under hypothesis (F) of Section 8.5:
 (i) the libm functions have relative error ≤ η = 4u = 2⁻⁵¹ (componentwise for complex exp/sinh, complex division ≤ 8u),
 tested empirically by `test_libm.py` but not proved; (ii) mpmath's interval routines (`mpmath.iv`, used only for the
 phase anchors) return enclosures; (iii) the 30-digit mpmath value of Ψ(γ₀) = Re ψ(¼ + iγ₀/2) − log π (the quantity
@@ -51,7 +78,10 @@ decimal value.
 | `validate_E2.py` | explicit-formula identity against the LMFDB zeros (Section 9) → `results/validate_E2.json` |
 | `test_closed_forms.py` | closed forms vs quadrature, decay/Lipschitz bounds, dictionary structure (assertions) |
 | `test_libm.py` | empirical test of hypothesis (F) on the machine at hand (assertions; errors measured in 40-digit arithmetic) |
-| `gen_tables.py`, `gen_strip.py`, `gen_dh.py`, `plot_union.py` | LaTeX tables and figure of the paper from `verified/` (and `results/results_dh.json`) → `tex/` |
+| `ieee_measure.py` | prime measures of the ball-arithmetic verifier with IEEE-754 basic operations only: `python3 -P ieee_measure.py [E2 E3 B 1e21]` → `data_arb/` (the 10²¹ measure takes ≈ 15 min, the others under a minute each) |
+| `arb_kernel.py` | closed forms and norms of the kernels in ball arithmetic (Arb) |
+| `arb_verify.py` | ball-arithmetic verifier: `python3 -P arb_verify.py certificates/<file> ...` → `verified_arb/` (same output fields as `verified/`) |
+| `gen_tables.py`, `gen_strip.py`, `gen_dh.py`, `plot_union.py` | LaTeX tables and figure of the paper from `verified_arb/` (environment variable `VERIFIED_DIR`, default `verified_arb`; and `results/results_dh.json`) → `tex/` |
 
 ## Data
 
@@ -62,6 +92,9 @@ decimal value.
   powers n ≤ N = 12 615 662 610 (π(N) = 568 055 755 primes), on the grid b·2·10⁻⁵, **1 162 913 bins**;
   `results/measure_1e21_a0.5.json` its metadata (N, number of primes, the computed Σ_w and the length of the longest
   summation path, from which the verifier forms a proved upper bound of Σ_w, number of accumulation chunks, SHA-256 of the array).
+* `data_arb/ieee_measure_*.json` — metadata of the measures of the ball-arithmetic verifier (γ₀ and L_max as hex floats, N,
+  number of prime powers, dx = 2⁻¹⁶, number of bins and chunks, ε_x, ε_w, ε_cos, SHA-256 of M and A). The arrays
+  themselves (≈ 165 MB) are not in the release: `python3 -P ieee_measure.py` rebuilds them bit for bit.
 
 ## Results
 
@@ -70,18 +103,29 @@ decimal value.
 * `verified/verified4_*.json` (+ `*_union.npy`, region arrays on cells [i,i+1]·2⁻¹⁰ × [j,j+1]·2⁻¹⁰), `verified/verified_strip_*.json` —
   the verifier's output: per certificate the final weights, the kernel parameters, W_j, Err_j, Tail_j of every kernel,
   the number of cells, D_a, ε_D, Marg_a, slack, and for sub-strips the worst boundary cell, Cap_a and the certified depth range.
+* `verified_arb/` — the same for the ball-arithmetic verifier (all values upper or lower ends of balls, rounded outward to
+  doubles), with, for regions, the numbers of claimed and confirmed cells.
 
 ## Reproducing the paper
 
     sha256sum -c MANIFEST.sha256          # integrity of every file of the release
     python3 -P test_libm.py && python3 -P test_closed_forms.py && python3 -P ddphase.py 20000
-    python3 -P verify_cert.py --rebuild-measure certificates/*.json
+    python3 -P ieee_measure.py && python3 -P arb_verify.py certificates/*.json      # ball arithmetic, no (F)
+    python3 -P verify_cert.py --rebuild-measure certificates/*.json                   # floating point, under (F)
     python3 -P dh_control.py; python3 -P validate_E2.py
     python3 -P plot_union.py; python3 -P gen_tables.py; python3 -P gen_strip.py; python3 -P gen_dh.py
 
-The results of the paper (v12) correspond to the release tagged `v12`. `MANIFEST.sha256` lists the SHA-256 of every file
+The results of the paper (v13) correspond to the release tagged `v13`. `MANIFEST.sha256` lists the SHA-256 of every file
 of the release; the SHA-256 of `MANIFEST.sha256` itself is printed in Section 13 of the paper. The SHA-256 of the binned
 measure at 10²¹ is recorded in `results/measure_1e21_a0.5.json` and checked by the verifier.
+
+## Changes from v12
+
+* New ball-arithmetic verifier (`ieee_measure.py`, `arb_kernel.py`, `arb_verify.py`, output `verified_arb/`), with its own
+  implementation of the closed forms and of the prime measure; it uses no libm function and no hypothesis (F).
+  All 264 certificates are re-verified with it (see the paper, Section 8.6); the tables are now generated from `verified_arb/`.
+* `requirements.txt`: python-flint 0.9.0.
+* Nothing in the floating-point verifier, the certificates or `verified/` changed.
 
 ## Changes from v11
 
