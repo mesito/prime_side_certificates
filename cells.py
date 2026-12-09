@@ -12,7 +12,7 @@ All functions bound EXACT quantities of the kernels defined by their stored para
   * the symmetry k_v(-u) = k_v(u), D_a(-u,h') = D_a(u,h') of real kernels (exact values), so only u >= 0 is checked.
 """
 import numpy as np
-from wdcert import U_RND, ETA, gam, up, nsum, small_q_err
+from wdcert import U_RND, ETA, gam, up, nsum, small_q_err, exp_ops
 
 def _mid_rad(lo, hi):
     m = 0.5*(lo + hi)
@@ -54,10 +54,17 @@ def verify_online(fam, a, U, consts=None, k0=7, kmin=21, max_cells=4_000_000):
             inv2 = np.where(au > 0, 1/np.maximum(au, 1e-300)**2, np.inf); inv3 = np.where(au > 0, 1/np.maximum(au, 1e-300)**3, np.inf)
         UPv = np.zeros(lo.shape); LOWv = np.zeros(lo.shape)
         for j in act:
-            v = fam[j]; V = np.abs(v.vhat(m + 0j)); dV = v.vhat_err(m + 0j) + ETA*V
-            lam = np.minimum(consts.T1[j], np.minimum(consts.D2t[j]*inv2, consts.D3t[j]*inv3))
-            if a[j] > 0: UPv += a[j]*(V + dV + lam*rad)**2
-            else:        LOWv += (-a[j])*np.maximum(V - dV - lam*rad, 0.0)**2
+            v = fam[j]; V = np.abs(v.vhat(m + 0j)); dV = up(v.vhat_err(m + 0j) + ETA*V, 8)       # ||vhat(m)| - V| <= dV
+            lam = up(np.minimum(consts.T1[j], np.minimum(consts.D2t[j]*inv2, consts.D3t[j]*inv3)), 8)   # inv2, inv3 rounded
+            lr = np.nextafter(lam*rad, np.inf)                                                # >= lambda * radius
+            if a[j] > 0: UPv += a[j]*(V + dV + lr)**2                                          # sums of non-negative terms: covered by fac
+            else:
+                # lower value V - dV - lambda*rad: a difference, so a relative factor does not cover its rounding
+                # (V = 1, dV = 9*2^-54, lambda*rad = 1 - 5u: the rounded difference is u instead of u/2); both
+                # subtractions are rounded downward, so lowj <= V - dV - lr exactly, and the square of the non-negative
+                # part, its product with the weight and the sum carry relative errors only (covered by fac)
+                lowj = np.nextafter(np.nextafter(V - dV, -np.inf) - lr, -np.inf)
+                LOWv += (-a[j])*np.maximum(lowj, 0.0)**2
         UPv *= fac; LOWv /= fac
         bad = ~(UPv <= LOWv) | ~np.isfinite(UPv) | ~np.isfinite(LOWv)
         if not bad.any(): break
@@ -175,11 +182,12 @@ def kerr_uniform(v, umax, hmax):
     """uniform bound of K_err(u,h') over |u| <= umax, 0 <= h' <= hmax (for the region computation): |vhat| <= N1s(hmax),
     and vhat_err bounded termwise with |q| <= |c_k| + umax + hmax, |Re q| <= |Re c_k| + hmax, including the small-|q| case."""
     from wdcert import ETA_C, DIV_C
-    L = v.L; r = 1.01*(ETA_C + DIV_C + 2*U_RND); tot = 0.0; S = 0.0
+    L = v.L; r = 1.01*(ETA_C + DIV_C + 2*U_RND); tot = 0.0; S = 0.0; X = 0.0
     for k in range(len(v.c)):
         aq = abs(v.c[k]) + umax + hmax; dq = gam(3)*aq*1.001 + v.dc[k]
-        B = (L*L/4)*np.exp((abs(v.c[k].real) + hmax + dq)*L/2); Ek = L*np.exp((abs(v.c[k].real) + hmax)*L/2)
+        xB = (abs(v.c[k].real) + hmax + dq)*L/2; X = max(X, xB)
+        B = (L*L/4)*np.exp(xB); Ek = L*np.exp((abs(v.c[k].real) + hmax)*L/2)
         sq = small_q_err(1e-12 + gam(3)*1e-12*1.001 + v.dc[k], L)       # the code returns L = E(0) where |q~| < 1e-12
         kap = abs(v.coef[k]); tot += kap*(1 + U_RND)*(dq*B + r*Ek/(1 - r) + sq) + U_RND*kap*Ek; S += kap*Ek
-    d = up(tot + (np.sqrt(2)*gam(7) + U_RND)*S, nsum(len(v.c) + 1, 12)); N = v.N1s(hmax)
+    d = up(tot + (np.sqrt(2)*gam(7) + U_RND)*S, nsum(len(v.c) + 1, 14 + exp_ops(X))); N = v.N1s(hmax)
     return up(2*(2*N*d + d*d + gam(2)*N*N), 8)

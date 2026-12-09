@@ -1,5 +1,5 @@
 {
- "format": "prime-side certificate v10",
+ "format": "prime-side certificate v11",
  "kind": "isolated",
  "dataset": "B",
  "alpha": 0.75,

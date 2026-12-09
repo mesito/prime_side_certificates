@@ -1,4 +1,4 @@
-# Prime-side certificates against off-line zeros — companion code and results (v10)
+# Prime-side certificates against off-line zeros — companion code and results (v11)
 
 Companion repository of *Prime-side certificates against off-line zeros of the Riemann zeta function:
 sign-structured test functions in the Weil explicit formula* (M. Ismail, Technical University of Sofia, December 2026).
@@ -79,9 +79,19 @@ decimal value.
     python3 -P dh_control.py; python3 -P validate_E2.py
     python3 -P plot_union.py; python3 -P gen_tables.py; python3 -P gen_strip.py; python3 -P gen_dh.py
 
-The results of the paper (v10) correspond to the release tagged `v10`. `MANIFEST.sha256` lists the SHA-256 of every file
+The results of the paper (v11) correspond to the release tagged `v11`. `MANIFEST.sha256` lists the SHA-256 of every file
 of the release; the SHA-256 of `MANIFEST.sha256` itself is printed in Section 13 of the paper. The SHA-256 of the binned
 measure at 10²¹ is recorded in `results/measure_1e21_a0.5.json` and checked by the verifier.
+
+## Changes from v10
+
+* `cells.verify_online`: the lower value |v̂| − δ − λ·r of Lemma 5.1 is computed with both subtractions rounded downward and
+  λ·r rounded upward (the relative factor γ_{3J+10} cannot cover the rounding of a difference; code unchanged since v7).
+* `wdcert.nsum`: proof by the product inequality (k = m − 1 + ℓ perturbations, S ≤ (1 + γ_k)·S̃ for every k with ku < 1);
+  ℓ counts a library function as 4 and an exponential e^x also 2.02|x| (`exp_ops`).
+* `verify_cert.py`: after a rescaling with s > 1 the on-line domination is verified again; exact metadata check of the
+  stored 10²¹ measure (centre, α, L_c, L, N, number of bins).
+* The 10²¹ measure was rebuilt from the primes again (bitwise identical to the stored one) and all 264 certificates re-verified.
 
 ## Changes from v9
 

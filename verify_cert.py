@@ -7,7 +7,8 @@ the primes (sieve; at 10^21 the binned measure, optionally rebuilt from the prim
 certified error bounds of Section 8, the tails (Lemma 4.1), the on-line domination (cells.verify_online), the target
 inequality with the rounding bound of Section 8.5, the excluded regions (Table 5), and for sub-strip certificates the
 boundary cells (Lemma 5.3), the ring capacity and the depth coverage.  If the on-line domination needs a factor s > 1,
-the negative weights are multiplied by s and every quantity is recomputed for the new weights.
+the negative weights are multiplied by s, the on-line domination is verified AGAIN for the new weights (it must then
+give s = 1), and every quantity is recomputed for the new weights.
 It shares the closed-form library (wdcert.py, ddphase.py, cells.py) with the generator; it is not an independent
 implementation of the formulas.  Output: verified/verified_<name>.json (the only source of the tables).
 
@@ -47,13 +48,16 @@ os.makedirs(os.path.join(HERE, 'verified'), exist_ok=True)
 REBUILD = '--rebuild-measure' in sys.argv
 
 _ps = {}
-def prime_side(ds, L):
+def prime_side(ds, L, g0=None, Lc=None, alpha=None):
     key = (ds, L)
     if key in _ps: return _ps[key]
     info = {}
     if ds == '1e21':
         fnm = os.path.join(HERE, 'results/measure_1e21_a0.5.npy'); fjs = os.path.join(HERE, 'results/measure_1e21_a0.5.json')
-        meta = json.load(open(fjs)); assert abs(meta['L'] - L) < 1e-12, 'stored 10^21 measure is for alpha = 0.5'
+        meta = json.load(open(fjs))
+        # exact metadata: the measure of stream_1e21.py is built for the centre 10^21, Lc = log(10^21/2pi), L = alpha Lc
+        assert g0 == 1e21 and alpha == meta['alpha'] == 0.5, 'stored measure: centre 10^21 and alpha = 0.5 only'
+        assert meta['Lc'] == Lc and meta['L'] == L and meta['N'] == int(np.exp(L)), 'stored measure: Lc, L or N differ from the certificate'
         M = np.load(fnm); sha = hashlib.sha256(M.tobytes()).hexdigest()
         if 'sha256' in meta: assert sha == meta['sha256'], 'measure file does not match its recorded SHA-256'
         info = dict(measure_sha256=sha, measure_source='stored')
@@ -67,7 +71,8 @@ def prime_side(ds, L):
             if '--save-measure' in sys.argv:                     # replace the stored measure by the rebuilt one
                 np.save(fnm, M); json.dump(meta, open(fjs, 'w'), indent=1); info['saved'] = True
         mpath = meta.get('sum_path_max', meta.get('seg', 1 << 26) + meta['nchunks'] + 2)
-        ps = PrimeSide(L, dx=2e-5); ps.set_measure(1e21, M, meta['wsum'], nchunks=meta['nchunks'], xmax=meta['L'], mpath=mpath)
+        ps = PrimeSide(L, dx=2e-5); assert len(M) == ps.nb == meta['nbins'], 'stored measure: number of bins differs'
+        ps.set_measure(1e21, M, meta['wsum'], nchunks=meta['nchunks'], xmax=meta['L'], mpath=mpath)
         info.update(wsum_computed=meta['wsum'], wsum_upper=ps.wsum, sum_path_max=mpath)
     else:
         n, Lam = sieve_prime_powers(np.exp(L)); ps = PrimeSide(L, n, Lam); info = dict(n_prime_powers=int(len(n)))
@@ -108,7 +113,9 @@ def check_isolated(kern, cert, U):
     fam, a = load(kern, cert); u0, h0 = F(cert['u0']), F(cert['h0'])
     s, info = verify_online(fam, a, U, OnlineConsts(fam))
     if not np.isfinite(s): return dict(y0=cert['y0'], h0=h0, excluded=False, reason='on-line domination not certifiable')
-    if s > 1: a = np.where(a < 0, a*s*(1 + 1e-12), a)
+    if s > 1:
+        a = np.where(a < 0, a*s*(1 + 1e-12), a); s2, _ = verify_online(fam, a, U, OnlineConsts(fam))
+        if s2 != 1.0: return dict(y0=cert['y0'], h0=h0, excluded=False, reason='rescaled weights not certified on the line')
     Dc, Ec = D_eval(fam, a, np.array([u0]), np.array([h0])); D = float(np.nextafter(Dc[0] + Ec[0], np.inf)); Mg, tails, errs = marg(kern, cert, a)
     return dict(y0=cert['y0'], u0=u0, h0=h0, excluded=bool(np.isfinite(D) and np.isfinite(Mg) and D < Mg), s=s, online_cells=info['cells'], D=D, eps_D=float(Ec[0]), Marg=Mg, tails=tails, errs=errs,
                 slack=Mg - D, n_active=len(a), n_pos=int((a > 0).sum()), sum_abs_a=float(np.abs(a).sum()), kernels=kernel_out(kern, cert, a)), (fam, a, Mg)
@@ -149,8 +156,8 @@ def region(used, Lc, k=10):
 
 def verify_file(fn):
     d = json.load(open(fn)); t0 = time.time(); validate_file(d); U = d['U']; g0 = F(d['g0']); Lc = F(d['Lc']); L = F(d['L'])
-    ps, info = prime_side(d['dataset'], L); kern = Kernels(ps, g0, U)
-    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v10')
+    ps, info = prime_side(d['dataset'], L, g0=g0, Lc=Lc, alpha=d['alpha']); kern = Kernels(ps, g0, U)
+    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v11')
     name = os.path.basename(fn).replace('cert4_', 'verified4_').replace('cert_strip_', 'verified_strip_')
     if d['kind'] == 'isolated':
         certs = []; used = []
@@ -175,7 +182,9 @@ def verify_file(fn):
             fam, a = load(kern, c); h0 = F(c['h0'])
             s, info2 = verify_online(fam, a, U, OnlineConsts(fam))
             if not np.isfinite(s): certs.append(dict(y0=c['y0'], h0=h0, excluded=False, reason='on-line domination not certifiable')); continue
-            if s > 1: a = np.where(a < 0, a*s*(1 + 1e-12), a)
+            if s > 1:
+                a = np.where(a < 0, a*s*(1 + 1e-12), a); s2, _ = verify_online(fam, a, U, OnlineConsts(fam))
+                if s2 != 1.0: certs.append(dict(y0=c['y0'], h0=h0, excluded=False, reason='rescaled weights not certified on the line')); continue
             sc = StripConsts(fam, range(len(fam)), h1)
             w2, nc = verify_strip_boundary(fam, a, sc, U1, h1)
             cap = up(q*sum(abs(a[j])*sc.ringK(j, U1) for j in range(len(fam))), nsum(len(fam), 3))

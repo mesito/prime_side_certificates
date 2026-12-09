@@ -50,15 +50,23 @@ PSI_REL = 1e-25     # (F)(iii): relative error of the 30-digit value of Psi(g0) 
 def gam(n): return n*U_RND/(1 - n*U_RND)
 def up(x, n=8): return x*(1 + gam(n))
 def nsum(m, ops=2):
-    """number of roundings to charge, via up(S~, nsum(m, ops)), to a computed sum S~ of m non-negative terms each computed
-    with <= ops roundings, in ANY order of the additions: S~ >= (1 - gam(m-1)) sum x~_i, x~_i >= (1 - gam(ops)) x_i, and
-    1/((1 - gam(m-1))(1 - gam(ops))) <= 1 + gam(m + ops), plus the two roundings of up() itself"""
+    """n for up(S~, n) with S~ a computed sum of m non-negative terms, each term computed with relative error at most
+    ops*u (a library function counts 4, i.e. eta = 4u; an exponential also 2.02|x| for the rounding of its argument, see
+    exp_ops), the additions in ANY order.  Every term passes through at most k = m - 1 + ops relative perturbations
+    1 + d_i with sum of |d_i| <= k u, and prod(1 - |d_i|) >= 1 - sum |d_i| (Weierstrass), so S~ >= (1 - k u) S, i.e.
+    S <= (1 + gam(k)) S~ for every k with k u < 1.  up(S~, k + 3) >= (1 + gam(k)) S~ including its own two roundings
+    (gam(k+3) - gam(k) >= 3u >= 2u + 4u gam(k+3)), hence n = m + ops + 2."""
     return int(m) + int(ops) + 2
+
+def exp_ops(x):
+    """relative error, in units of u, of a computed e^x~ (or sinh, cosh) whose argument carries <= 2 roundings:
+    the library error 4 (eta = 4u) and |e^x~ / e^x - 1| <= 2.02 u |x|"""
+    return 4 + int(np.ceil(2.02*float(np.max(np.abs(x)))))
 
 def small_q_err(qmax, L):
     """|E(q) - E(0)| for |q| <= qmax, E(q) = int_{-L/2}^{L/2} e^{qt} dt (even): |e^z - 1 - z| <= |z|^2/2 e^{|z|} gives
     <= qmax^2 L^3/24 e^{qmax L/2} (rounded up)"""
-    return up(qmax*qmax*L**3/24*np.exp(qmax*L/2), 8)          # rounding-safe upper bound of a positive computed expression of <= n operations
+    return up(qmax*qmax*L**3/24*np.exp(qmax*L/2), 16)          # rounding-safe upper bound of a positive computed expression of <= n operations
 
 def E_max(T, zc=None):
     A, B, C = zc or ZC
@@ -158,11 +166,12 @@ class TestFn:
         relative u, the products kappa E one rounding per component and the 5 complex additions gam(5) componentwise."""
         w = np.asarray(w, dtype=complex); L = self.L
         r = 1.01*(ETA_C + DIV_C + 2*U_RND)
-        tot = np.zeros(w.shape); S = np.zeros(w.shape)
+        tot = np.zeros(w.shape); S = np.zeros(w.shape); X = 0.0
         for k in range(len(self.c)):
             q = self.c[k] + 1j*w; aq = np.abs(q)
             dq = gam(3)*aq*1.001 + self.dc[k]
-            B = (L*L/4)*np.exp((np.abs(q.real) + dq)*L/2)
+            xB = (np.abs(q.real) + dq)*L/2; X = max(X, float(np.max(xB)))
+            B = (L*L/4)*np.exp(xB)
             Ek = np.abs(self._E(q, L))
             errE = dq*B + r*Ek/(1 - r)
             errE = errE + np.where(aq < 1e-12, small_q_err(aq + dq, L), 0.0)   # code returns L = E(0) for |q~| < 1e-12
@@ -170,7 +179,7 @@ class TestFn:
             tot = tot + kap*(1 + U_RND)*errE + U_RND*kap*Ek
             S = S + kap*Ek
         tot = tot + (np.sqrt(2)*gam(7) + U_RND)*S
-        return up(tot, nsum(len(self.c) + 1, 12))
+        return up(tot, nsum(len(self.c) + 1, 14 + exp_ops(X)))
     def K_err(self, u, hp):
         """absolute bound for |fl(2 K_v(u,hp)) - 2 K_v(u,hp)|, 2K = 2 Re[vhat(w) vhat(-w)], w = u - i hp.
         |V1 V2 - fl V1 fl V2| <= |fl V1| d2 + |fl V2| d1 + d1 d2; the complex product adds gam(2)|V1||V2| to its real part."""
@@ -214,9 +223,11 @@ class TestFn:
         for k in range(len(self.c)):
             for l in range(len(self.c)):
                 a_ = (self.c[k] + self.c[l]).real; A2 += abs(self.coef[k]*self.coef[l])*(2*np.sinh(a_*L/2)/a_ if abs(a_) > 1e-14 else L)
-        dv = self.rho_rep*np.sqrt(up(A2, 80))
-        out = out + 2*dv*np.sqrt(up(A2, 80)) + dv*dv
-        return up(out, nsum(len(self.c)**2 + 3, 14))
+        X = float(np.max(np.abs(self.c.real)))*L + 1.0                     # bounds every exponent of this routine
+        A2u = up(A2, nsum(len(self.c)**2, 8 + exp_ops(X)))
+        dv = self.rho_rep*np.sqrt(A2u)
+        out = out + 2*dv*np.sqrt(A2u) + dv*dv
+        return up(out, nsum(len(self.c)**2 + 3, 20 + exp_ops(X)))
     # --- L1 constants: trapezoidal rule with a PROVED error bound -------------------------------------
     # For f(t) = sum_k kappa_k t^{p_k} e^{c_k t} on [-L/2, L/2], the integrand |f| is Lipschitz with constant
     # <= sup|f'| <= M1 := sum_k |kappa_k| [ |c_k| (L/2)^{p_k} + p_k (L/2)^{p_k-1} ] e^{|Re c_k| L/2},
@@ -242,7 +253,8 @@ class TestFn:
         per_point = self.rho_rep + ETA_C + 4*U_RND + 1.5*U_RND*max(abs(c) for (_, c, _) in terms)*L + gam(2*len(terms) + 2)
         # the trapezoid is a sum of NGRID - 1 non-negative terms of <= 3 roundings each (any order of the additions);
         # A and M1 are sums of len(terms) non-negative terms
-        return up(val*(1 + gam(nsum(self.NGRID - 1, 3))) + L*h*M1*(1 + 1e-9)/4 + L*A*(1 + gam(nsum(len(terms), 8)))*per_point, 12)
+        XA = max(abs(c.real) for (_, c, _) in terms)*L/2
+        return up(val*(1 + gam(nsum(self.NGRID - 1, 3))) + L*h*M1*(1 + 1e-9)/4 + L*A*(1 + gam(nsum(len(terms), 8 + exp_ops(XA))))*per_point, 12)
     def N1(self, hp):
         """||v e^{hp t}||_1  (>= sup_w |vhat(w)| on Im w = -hp)"""
         return self._rignorm(self._terms(hp, 0))
@@ -269,7 +281,8 @@ class TestFn:
         for e in (L/2, -L/2):
             tot += abs(sum(self.coef[k]*cs[k]**2*np.exp(cs[k]*e) for k in range(len(cs))))
         A = sum(abs(self.coef[k])*abs(cs[k])**2*np.exp(abs(cs[k].real)*L/2) for k in range(len(cs)))
-        return up(tot + 2*A*(1 + gam(nsum(len(cs), 6)))*(self.rho_rep + ETA_C + 6*U_RND + gam(14)), 8)
+        XA = float(np.max(np.abs(cs.real)))*L/2; XC = float(np.max(np.abs(cs)))*L/2     # exponents; |argument| (complex products)
+        return up(tot + 2*A*(1 + gam(nsum(len(cs), 6 + exp_ops(XA))))*(self.rho_rep + ETA_C + (6 + 3.03*XC)*U_RND + gam(14)), 8)
     def D3t(self, hp):
         # |d/du vhat(u - i hp)| <= D3t(hp)/|u|^3,  D3t = L1 norm of (t f)-triple-prime + jumps of (t f)'' = (L/2)|f''(+-L/2)|
         cs = self.c + hp; L = self.L
@@ -295,7 +308,7 @@ class TestFn:
         for s_ in (H, -H):
             for m in range(0, n + 1):
                 tot += comb(n, m)*H**m*self._rignorm(self._dpoly_terms(p, n - m, s_))
-        return up(tot, nsum(2*(n + 1), 4))
+        return up(tot, nsum(2*(n + 1), 10))
     def _edge2(self, H):
         # sup_{|c|<=H} (|f2(L/2)| + |f2(-L/2)|), f = v e^{ct}: v = v1 = 0 at the ends, so f2(+-L/2) = v2(+-L/2) e^{+-cL/2}
         return up(self._edge_val(self.c)*np.exp(H*self.L/2), 4)
@@ -365,7 +378,7 @@ def sum_upper(S_computed, m):
     """upper bound for sum_n w_n (exact weights) from a computed sum of m positive computed terms w~_n in ANY order of
     additions: |S~ - sum w~| <= gam(m-1) sum w~ and w~ = w(1 + d), |d| <= EPS_W, so
     max(sum w, sum w~) <= S~/((1 - gam(m-1))(1 - EPS_W)^2)  (rounded up)"""
-    return up(S_computed/((1 - gam(max(int(m) - 1, 1)))*(1 - EPS_W)**2), 4)
+    return up(S_computed/((1 - gam(max(int(m) - 1, 1)))*(1 - EPS_W)**2), 8)
 
 class PrimeSide:
     """holds Lambda(n)/sqrt(n) and log n for n <= e^L (or a pre-binned measure); evaluates W_prime(v, g0).
@@ -409,7 +422,7 @@ class PrimeSide:
         """sum of |w_n| over the n whose hat weights touch a node x_b < Lv (only these see a nonzero g_v^{lin})"""
         if self.A is None: return self.wsum
         b = min(int(np.ceil(Lv/self.dx)) + 2, self.nb - 1)
-        return min(self.wsum, up(float(self.Acum[b])/((1 - gam(self.mpath))*(1 - U_RND)**2*(1 - EPS_W)**2), 4))
+        return min(self.wsum, up(float(self.Acum[b])/((1 - gam(self.mpath))*(1 - U_RND)**2*(1 - EPS_W)**2), 8))
     def W_prime(self, v, g0):
         M = self.measure(g0); dx = self.dx
         xg = np.arange(self.nb)*dx; m = xg < v.L
@@ -423,7 +436,7 @@ class PrimeSide:
         e_acc = 2*ws*n2*gam(int(Nmax) + 2*self.nchunks + 4)               # bin accumulation (sequential sums)
         e_g = 2*up(float(np.sum(np.abs(Mm)*v.autocorr_err(xg[m]))), nsum(len(Mm), 2))          # evaluation of g_v at the nodes
         e_dot = 2*gam(len(Mm) + 2)*up(float(np.sum(np.abs(Mm*gx))), nsum(len(Mm), 2))          # final dot product
-        err = up(e_int + e_w + e_pos + e_acc + e_g + e_dot, nsum(6, 6))
+        err = up(e_int + e_w + e_pos + e_acc + e_g + e_dot, nsum(6, 12))
         self.last_err = dict(interp=e_int, weights=e_w, position=e_pos, accum=e_acc, g_eval=e_g, dot=e_dot)
         return val, err
 

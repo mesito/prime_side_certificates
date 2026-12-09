@@ -14,6 +14,17 @@ def sci_up(x):
     e = int(np.floor(np.log10(abs(x)))); m = Decimal.from_float(x/10**e).quantize(Decimal('0.1'), rounding=ROUND_CEILING)
     if m >= 10: m, e = Decimal('1.0'), e + 1
     return f'{m}\\times10^{{{e}}}'
+
+def measure_sentence(r21):
+    """what the verifier did with the 10^21 measure, from the verified files (never asserted beyond them)"""
+    ps = r21[0]['prime_side'] if r21 else {}
+    if ps.get('measure_source') == 'rebuilt from the primes':
+        t = (f"The verifier rebuilt the measure from the {thin(ps['nprimes'])} primes and used the rebuilt one; ")
+        if ps.get('max_abs_diff_vs_stored') == 0.0 and ps.get('rebuilt_sha256') == ps.get('measure_sha256'):
+            return t + "it is bitwise identical to the stored measure (equal SHA-256)."
+        return t + f"it differs from the stored measure by at most ${sci_up(ps['max_abs_diff_vs_stored'])}$ per bin."
+    return "The verifier used the stored measure after checking its SHA-256."
+
 def g0s(g): return '$10^{21}$' if g >= 1e20 else f'{g:.6f}'
 def mech(c): return 'P' if c['n_pos'] == 0 else 'Q'
 NAME = {'E2': r'$8.44\times10^{9}$', 'E3': r'$3.06\times10^{10}$', 'B': r'$3.00\times10^{12}$', '1e21': r'$10^{21}$'}
@@ -72,7 +83,7 @@ meta = json.load(open(os.path.join(HERE, 'results/measure_1e21_a0.5.json')))
 thin = lambda n: f"{n:,}".replace(',', '\\,')
 with open(OUT + 'tab_1e21.tex', 'w') as fh:
     r21 = by.get('1e21', [])
-    fh.write(f"At $\\gamma_0=10^{{21}}$ ($\\cL={meta['Lc']:.3f}$) no zero of $\\zeta$ is used: the centre is the integer $10^{{21}}$ itself. The prime side for $\\alpha=0.5$ runs over the primes up to $N=\\lfloor e^{{L}}\\rfloor={thin(meta['N'])}$ ($\\pi(N)={thin(meta['nprimes'])}$ primes and the higher prime powers), streamed through a segmented sieve with double-word phases; the binned measure ({thin(meta['nbins'])} bins, SHA-256 \\texttt{{{meta.get('sha256','')[:16]}\\dots}}) is computed once, and the dictionary and the certificates are then independent of the primes. The verifier rebuilt the measure from the primes and used the rebuilt one" + (f" (it differs from the measure stored before the change of the phase code by at most ${sci_up(r21[0]['prime_side']['max_abs_diff_vs_stored'])}$ per bin; the change is the two-step reduction of Section~\\ref{{sec:alg}})" if r21 and 'max_abs_diff_vs_stored' in r21[0]['prime_side'] else '') + ".\n\n")
+    fh.write(f"At $\\gamma_0=10^{{21}}$ ($\\cL={meta['Lc']:.3f}$) no zero of $\\zeta$ is used: the centre is the integer $10^{{21}}$ itself. The prime side for $\\alpha=0.5$ runs over the primes up to $N=\\lfloor e^{{L}}\\rfloor={thin(meta['N'])}$ ($\\pi(N)={thin(meta['nprimes'])}$ primes and the higher prime powers), streamed through a segmented sieve with double-word phases; the binned measure ({thin(meta['nbins'])} bins, SHA-256 \\texttt{{{meta.get('sha256','')[:16]}\\dots}}) is computed once, and the dictionary and the certificates are then independent of the primes. " + measure_sentence(r21) + "\n\n")
     if r21:
         r = r21[0]
         fh.write(r"\begin{table}[ht]\centering\scriptsize\caption{Certificates at $\gamma_0=10^{21}$, $U=30$, $\alpha=0.5$ (columns as in Table~\ref{tab:E2}); " + f"$\\pi({thin(meta['N'])})={thin(meta['nprimes'])}$, $\\Sigma_w={meta['wsum']:.1f}$." + r"}\label{tab:1e21}" "\n" + HEAD)
