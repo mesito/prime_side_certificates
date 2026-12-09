@@ -10,7 +10,7 @@
  "prime_side": {
   "n_prime_powers": 9194432
  },
- "verifier": "verify_cert.py v9",
+ "verifier": "verify_cert.py v10",
  "U1": 12.0,
  "h1": 0.3,
  "h1_exact": "0x1.3333333333334p-2",
@@ -22,5 +22,5 @@
   10.0
  ],
  "certs": [],
- "time": 8.630752563476562e-05
+ "time": 0.0001323223114013672
 }

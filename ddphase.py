@@ -61,9 +61,9 @@ RANGE_TOL = 2.0**-30
 
 def reduce_2pi(ah, al):
     """(ah + al) mod 2pi as a double in [0, 2pi]; ah >= 0, ah < 2^79.
-    Step 1: k = floor(fl(ah/TP_hi)) is an integer double, but fl(ah/TP_hi) carries a relative error u, so for
-    ah > 2^53 the remainder a - k 2pi is only known to lie within about (u ah/2pi + 1) 2pi of [0, 2pi) (at 10^21:
-    |remainder| < 70).  Step 2: k2 = floor(fl(rh/TP_hi)) is a small integer (|k2| <= 2^7), exact, and a - (k+k2) 2pi
+    Step 1: k = floor(fl(ah/TP_hi)) is an integer double, but |fl(ah/TP_hi) - a/2pi| <= u ah/TP_hi (division)
+    + 0.36 u ah/TP_hi (TP_hi vs 2pi) + |al|/2pi (al <= u|ah|, normalised pair) <= 2.4 u |a|/2pi, hence
+    |k - floor(a/2pi)| <= 2.4 u |a|/2pi + 1 and |a - k T| <= (2.4 u |a|/2pi + 2) 2pi (at 10^21, a <= 5e17: < 24 * 2pi).  Step 2: k2 = floor(fl(rh/TP_hi)) is a small integer (|k2| <= 2^7 asserted), exact, and a - (k+k2) 2pi
     is formed again in double-word arithmetic; its high part is now within RANGE_TOL of [0, TP_hi] (asserted).
     Both steps subtract exact Dekker products of an integer double and the three doubles of 2pi."""
     k = np.floor(ah/TP_hi)

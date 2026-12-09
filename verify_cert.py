@@ -16,7 +16,7 @@ import sys, os, json, time, hashlib
 from fractions import Fraction
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
-from wdcert import TestFn, PrimeSide, sieve_prime_powers, W_total, tail_bound, E_max, gam, up
+from wdcert import TestFn, PrimeSide, sieve_prime_powers, W_total, tail_bound, E_max, gam, up, nsum
 from cells import OnlineConsts, verify_online, StripConsts, verify_strip_boundary, depth_coverage, D_eval, kerr_uniform, dyadic_cells, _mid_rad
 F = float.fromhex
 def gkey(y):
@@ -25,11 +25,11 @@ def gkey(y):
     return round(float(y), 9)
 
 def validate_file(d):
-    """admissibility of the input before anything is computed: finite parameters, kernel supports inside the prime cutoff
-    (L_v <= L), the window inside the range of Lemma 8.1 and of the tail bound (U <= g0/2, g0 >= 4), targets with
-    0 < h0 <= 1/2 and, for sub-strip files, 0 < U1 < U and 0 < h1 <= 1/2 with h1 >= the stated decimal level"""
+    """admissibility of the input before anything is computed, with the hypotheses of Theorem 1.1: finite parameters, kernel
+    supports inside the prime cutoff (L_v <= L), g0 >= 20, 1 <= U <= g0/2, targets with 0 < h0 <= 1/2, |u0| <= U and, for
+    sub-strip files, 1 <= U1 < U, 0 < h1 < 1/2 with h1 >= the stated decimal level and u0 = 0"""
     g0, L, U = F(d['g0']), F(d['L']), float(d['U'])
-    assert all(np.isfinite([g0, L, U])) and g0 >= 4 and L > 0 and 0 < U <= g0/2, 'centre / cutoff / window not admissible'
+    assert all(np.isfinite([g0, L, U])) and g0 >= 20 and L > 0 and 1 <= U <= g0/2, 'centre / cutoff / window not admissible (Theorem 1.1: g0 >= 20, 1 <= U <= g0/2)'
     for c in d['certificates']:
         h0, u0 = F(c['h0']), F(c['u0'])
         assert np.isfinite(h0) and np.isfinite(u0) and 0 < h0 <= 0.5 and abs(u0) <= U, f"target not admissible: {c['y0']}"
@@ -40,7 +40,8 @@ def validate_file(d):
             assert 0 < Lv <= L, 'kernel support exceeds the prime cutoff'
     if d['kind'] == 'strip':
         U1, h1 = float(d['U1']), F(d['h1_exact'])
-        assert 0 < U1 < U and 0 < h1 <= 0.5, 'strip parameters not admissible'
+        assert 1 <= U1 < U and 0 < h1 < 0.5, 'strip parameters not admissible (Theorem 1.1(d): 1 <= U1 <= U, 0 < h1 < 1/2)'
+        assert all(F(c['u0']) == 0.0 for c in d['certificates']), 'sub-strip targets must have u0 = 0 (the verifier evaluates D_a(0, h))'
         assert Fraction(h1) >= Fraction(repr(d['h1'])), 'h1 below the stated decimal level'
 os.makedirs(os.path.join(HERE, 'verified'), exist_ok=True)
 REBUILD = '--rebuild-measure' in sys.argv
@@ -93,7 +94,7 @@ def load(kern, cert):
 
 def marg(kern, cert, a):
     WET = np.array([kern.data(k['params']) for k in cert['kernels']]); W, E, T = WET[:, 0], WET[:, 1], WET[:, 2]
-    corr = up(gam(2*len(a) + 6)*float(np.abs(a) @ (np.abs(W) + T + E)), 4)   # two dot products, one subtraction (Section 8.5)
+    corr = up(gam(2*len(a) + 6)*float(np.abs(a) @ (np.abs(W) + T + E)), nsum(len(a), 4))   # two dot products, one subtraction (Section 8.5)
     Mg = float(np.nextafter(float(a @ W - np.abs(a) @ (T + E)) - corr, -np.inf))   # the last subtraction rounded downward
     return Mg, float(np.abs(a) @ T), float(np.abs(a) @ E)
 
@@ -124,15 +125,15 @@ def region(used, Lc, k=10):
     for fam, a, Mg in used:
         for v in fam:
             if id(v) not in kun: kun[id(v)] = kerr_uniform(v, 1.0, 0.5)
-        Eu = up(sum(abs(w)*kun[id(v)] for v, w in zip(fam, a)), 4)
+        Eu = up(sum(abs(w)*kun[id(v)] for v, w in zip(fam, a)), nsum(len(a), 2))
         for jh in range(len(hm)):
             H = np.ceil(hh[jh]*64)/64
             for v in fam:
                 if (id(v), H) not in lipc: lipc[(id(v), H)] = up(2*v.T1s(H)*v.N1s(H), 4)
-            Lip = up(2*sum(abs(w)*lipc[(id(v), H)] for v, w in zip(fam, a)), 4)
+            Lip = up(2*sum(abs(w)*lipc[(id(v), H)] for v, w in zip(fam, a)), nsum(len(a), 3))
             D = np.zeros_like(um); S = np.zeros_like(um)
             for v, w in zip(fam, a): K2 = 2*v.K(um, np.full_like(um, hm[jh])); D += w*K2; S += np.abs(w*K2)
-            lr = up(Lip*rad, 3); val = D + lr + Eu + gam(len(a) + 4)*S + gam(4)*(lr + Eu)
+            lr = up(Lip*rad, 3); val = D + lr + Eu + gam(len(a) + 4)*up(S, nsum(len(a), 2)) + gam(4)*(lr + Eu)
             union[:, jh] |= np.isfinite(val) & (val < Mg - gam(4)*abs(Mg))
     col0 = union[0]
     full = union.all(axis=1); nfull = int(np.argmin(full)) if not full.all() else len(full)
@@ -149,7 +150,7 @@ def region(used, Lc, k=10):
 def verify_file(fn):
     d = json.load(open(fn)); t0 = time.time(); validate_file(d); U = d['U']; g0 = F(d['g0']); Lc = F(d['Lc']); L = F(d['L'])
     ps, info = prime_side(d['dataset'], L); kern = Kernels(ps, g0, U)
-    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v9')
+    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v10')
     name = os.path.basename(fn).replace('cert4_', 'verified4_').replace('cert_strip_', 'verified_strip_')
     if d['kind'] == 'isolated':
         certs = []; used = []
@@ -177,7 +178,7 @@ def verify_file(fn):
             if s > 1: a = np.where(a < 0, a*s*(1 + 1e-12), a)
             sc = StripConsts(fam, range(len(fam)), h1)
             w2, nc = verify_strip_boundary(fam, a, sc, U1, h1)
-            cap = up(q*sum(abs(a[j])*sc.ringK(j, U1) for j in range(len(fam))), 4)
+            cap = up(q*sum(abs(a[j])*sc.ringK(j, U1) for j in range(len(fam))), nsum(len(fam), 3))
             Dc, Ec = D_eval(fam, a, np.array([0.0]), np.array([h0])); D = float(np.nextafter(Dc[0] + Ec[0], np.inf)); Mg, tails, errs = marg(kern, c, a)
             lhs = float(np.nextafter(D + cap, np.inf))
             excl = bool(np.isfinite(lhs) and np.isfinite(Mg) and lhs < Mg and w2 <= 0)

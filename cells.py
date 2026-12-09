@@ -12,7 +12,7 @@ All functions bound EXACT quantities of the kernels defined by their stored para
   * the symmetry k_v(-u) = k_v(u), D_a(-u,h') = D_a(u,h') of real kernels (exact values), so only u >= 0 is checked.
 """
 import numpy as np
-from wdcert import U_RND, ETA, gam, up
+from wdcert import U_RND, ETA, gam, up, nsum, small_q_err
 
 def _mid_rad(lo, hi):
     m = 0.5*(lo + hi)
@@ -102,7 +102,8 @@ def D_eval(fam, a, u, h):
     D = np.zeros(np.broadcast(u, h).shape); E = np.zeros(D.shape); S = np.zeros(D.shape)
     for j in act:
         K2 = 2*fam[j].K(u, h); D += a[j]*K2; E += abs(a[j])*fam[j].K_err(u, h); S += np.abs(a[j]*K2)
-    E = up(E*(1 + U_RND) + gam(len(act) + 2)*S, 6)
+    nJ = nsum(len(act), 3)                                               # E and S: sums of len(act) non-negative terms
+    E = up(up(E, nJ)*(1 + U_RND) + gam(len(act) + 2)*up(S, nJ), 6)
     return D, E
 
 
@@ -118,7 +119,7 @@ def verify_strip_boundary(fam, a, sc, U1, h1, k0=10, kmin=17):
             if side: uc, hc, au = np.full(m.shape, U1), m, np.full(m.shape, U1)
             else:    uc, hc, au = m, np.full(m.shape, h1), lo
             D, E = D_eval(fam, a, uc, hc)
-            Lip = sum(2*abs(a[j])*sc.grad(j, au) for j in act)
+            Lip = up(sum(2*abs(a[j])*sc.grad(j, au) for j in act), nsum(len(act), 2))
             lr = up(Lip*rad, 3)
             val = D + lr + E + gam(4)*(np.abs(D) + lr + E)
             val = np.where(np.isfinite(val), val, np.inf)                 # a non-finite value is never accepted
@@ -145,7 +146,7 @@ def depth_coverage(fam, a, Marg, cap, h0, hmax=0.5, k0=10, kmin=17, kblock=6):
         H = np.ceil(hi/B)*B                                  # exact dyadic, >= hi
         out = np.zeros(hi.shape)
         for Hb in np.unique(H):
-            if Hb not in lipblk: lipblk[Hb] = up(4*sum(abs(a[j])*fam[j].T1s(Hb)*fam[j].N1s(Hb) for j in act), 6)
+            if Hb not in lipblk: lipblk[Hb] = up(4*sum(abs(a[j])*fam[j].T1s(Hb)*fam[j].N1s(Hb) for j in act), nsum(len(act), 4))
             out[H == Hb] = lipblk[Hb]
         return out
     good = []
@@ -172,12 +173,13 @@ def depth_coverage(fam, a, Marg, cap, h0, hmax=0.5, k0=10, kmin=17, kblock=6):
 
 def kerr_uniform(v, umax, hmax):
     """uniform bound of K_err(u,h') over |u| <= umax, 0 <= h' <= hmax (for the region computation): |vhat| <= N1s(hmax),
-    and vhat_err bounded termwise with |q| <= |c_k| + umax + hmax, |Re q| <= |Re c_k| + hmax."""
+    and vhat_err bounded termwise with |q| <= |c_k| + umax + hmax, |Re q| <= |Re c_k| + hmax, including the small-|q| case."""
     from wdcert import ETA_C, DIV_C
     L = v.L; r = 1.01*(ETA_C + DIV_C + 2*U_RND); tot = 0.0; S = 0.0
     for k in range(len(v.c)):
         aq = abs(v.c[k]) + umax + hmax; dq = gam(3)*aq*1.001 + v.dc[k]
         B = (L*L/4)*np.exp((abs(v.c[k].real) + hmax + dq)*L/2); Ek = L*np.exp((abs(v.c[k].real) + hmax)*L/2)
-        kap = abs(v.coef[k]); tot += kap*(1 + U_RND)*(dq*B + r*Ek/(1 - r)) + U_RND*kap*Ek; S += kap*Ek
-    d = up(tot + (np.sqrt(2)*gam(7) + U_RND)*S, 6); N = v.N1s(hmax)
+        sq = small_q_err(1e-12 + gam(3)*1e-12*1.001 + v.dc[k], L)       # the code returns L = E(0) where |q~| < 1e-12
+        kap = abs(v.coef[k]); tot += kap*(1 + U_RND)*(dq*B + r*Ek/(1 - r) + sq) + U_RND*kap*Ek; S += kap*Ek
+    d = up(tot + (np.sqrt(2)*gam(7) + U_RND)*S, nsum(len(v.c) + 1, 12)); N = v.N1s(hmax)
     return up(2*(2*N*d + d*d + gam(2)*N*N), 8)

@@ -45,9 +45,20 @@ U_RND = 2.0**-53
 ETA = 4*U_RND
 ETA_C = 2*ETA + 2*U_RND
 DIV_C = 8*U_RND
-PSI_REL = 1e-25     # (F)(iii): relative error of mpmath's digamma at 30 digits (checked against 60 digits at every use)
+PSI_REL = 1e-25     # (F)(iii): relative error of the 30-digit value of Psi(g0) = Re psi(1/4 + i g0/2) - log pi (DH: Re psi(3/4 + i g0/2) + log(5/pi)),
+                    # checked against 60 digits at every use
 def gam(n): return n*U_RND/(1 - n*U_RND)
-def up(x, n=8): return x*(1 + gam(n))          # rounding-safe upper bound of a positive computed expression of <= n operations
+def up(x, n=8): return x*(1 + gam(n))
+def nsum(m, ops=2):
+    """number of roundings to charge, via up(S~, nsum(m, ops)), to a computed sum S~ of m non-negative terms each computed
+    with <= ops roundings, in ANY order of the additions: S~ >= (1 - gam(m-1)) sum x~_i, x~_i >= (1 - gam(ops)) x_i, and
+    1/((1 - gam(m-1))(1 - gam(ops))) <= 1 + gam(m + ops), plus the two roundings of up() itself"""
+    return int(m) + int(ops) + 2
+
+def small_q_err(qmax, L):
+    """|E(q) - E(0)| for |q| <= qmax, E(q) = int_{-L/2}^{L/2} e^{qt} dt (even): |e^z - 1 - z| <= |z|^2/2 e^{|z|} gives
+    <= qmax^2 L^3/24 e^{qmax L/2} (rounded up)"""
+    return up(qmax*qmax*L**3/24*np.exp(qmax*L/2), 8)          # rounding-safe upper bound of a positive computed expression of <= n operations
 
 def E_max(T, zc=None):
     A, B, C = zc or ZC
@@ -142,7 +153,8 @@ class TestFn:
         |r| <= ETA_C + DIV_C + 2u (sinh componentwise => normwise relative; q^/q~ = 1 + O(u)), and |q^ - q| <= gam(3)|q| + dc
         (dc = error of the exponent c~, nonzero only for the +-i theta terms).  Hence
            |fl(E) - E(q)| <= dq (L^2/4) e^{(|Re q| + dq) L/2} + r |fl(E)|/(1 - r)   (no 1/|q| amplification),
-        and for |q~| < 1e-12, where the code returns L = E(0), an extra |q| (L^2/4) e^{|q| L/2}.  The coefficients carry a
+        and for |q~| < 1e-12, where the code returns L = E(0), an extra |E(q) - L| <= |q|^2 L^3/24 e^{|q| L/2}, |q| <= |q~| + dq
+        (E is even: E(q) - L = int (e^{qt} - 1 - qt) dt).  The coefficients carry a
         relative u, the products kappa E one rounding per component and the 5 complex additions gam(5) componentwise."""
         w = np.asarray(w, dtype=complex); L = self.L
         r = 1.01*(ETA_C + DIV_C + 2*U_RND)
@@ -153,18 +165,18 @@ class TestFn:
             B = (L*L/4)*np.exp((np.abs(q.real) + dq)*L/2)
             Ek = np.abs(self._E(q, L))
             errE = dq*B + r*Ek/(1 - r)
-            errE = errE + np.where(aq < 1e-12, (aq + dq)*(L*L/4)*np.exp((aq + dq)*L/2), 0.0)
+            errE = errE + np.where(aq < 1e-12, small_q_err(aq + dq, L), 0.0)   # code returns L = E(0) for |q~| < 1e-12
             kap = abs(self.coef[k])
             tot = tot + kap*(1 + U_RND)*errE + U_RND*kap*Ek
             S = S + kap*Ek
         tot = tot + (np.sqrt(2)*gam(7) + U_RND)*S
-        return up(tot, 6)
+        return up(tot, nsum(len(self.c) + 1, 12))
     def K_err(self, u, hp):
         """absolute bound for |fl(2 K_v(u,hp)) - 2 K_v(u,hp)|, 2K = 2 Re[vhat(w) vhat(-w)], w = u - i hp.
         |V1 V2 - fl V1 fl V2| <= |fl V1| d2 + |fl V2| d1 + d1 d2; the complex product adds gam(2)|V1||V2| to its real part."""
         w = np.asarray(u, dtype=float) - 1j*np.asarray(hp, dtype=float)
         V1, V2 = np.abs(self.vhat(w)), np.abs(self.vhat(-w)); d1, d2 = self.vhat_err(w), self.vhat_err(-w)
-        return up(2*(V1*d2 + V2*d1 + d1*d2 + gam(2)*V1*V2), 8)
+        return up(2*(V1*d2 + V2*d1 + d1*d2 + gam(2)*V1*V2), nsum(4, 4))
     def autocorr_err(self, x):
         """absolute bound for |fl(g(x)) - g(x)| at exact x >= 0 (g of the kernel defined by (a, b, hv, L)).
         g(x) = Re sum_{k,l} kappa_k kappa_l e^{-c_l x} F(s_kl; x),  F(s; x) = int_{x-L/2}^{L/2} e^{st} dt  (s = c_k + c_l),
@@ -204,7 +216,7 @@ class TestFn:
                 a_ = (self.c[k] + self.c[l]).real; A2 += abs(self.coef[k]*self.coef[l])*(2*np.sinh(a_*L/2)/a_ if abs(a_) > 1e-14 else L)
         dv = self.rho_rep*np.sqrt(up(A2, 80))
         out = out + 2*dv*np.sqrt(up(A2, 80)) + dv*dv
-        return up(out, 6)
+        return up(out, nsum(len(self.c)**2 + 3, 14))
     # --- L1 constants: trapezoidal rule with a PROVED error bound -------------------------------------
     # For f(t) = sum_k kappa_k t^{p_k} e^{c_k t} on [-L/2, L/2], the integrand |f| is Lipschitz with constant
     # <= sup|f'| <= M1 := sum_k |kappa_k| [ |c_k| (L/2)^{p_k} + p_k (L/2)^{p_k-1} ] e^{|Re c_k| L/2},
@@ -217,7 +229,7 @@ class TestFn:
         return [(coef[k], self.c[k] + hp, power) for k in range(len(self.c))]
     def _rignorm(self, terms):
         """certified upper bound for int_{-L/2}^{L/2} |f|, f = Re sum kappa t^p e^{ct} a REAL function given by its terms:
-        trapezoid on NGRID points + L h M1/4 (Lipschitz) + relative gam(24) (pairwise summation of positive terms)
+        trapezoid on NGRID points + L h M1/4 (Lipschitz) + relative gam(NGRID + 4) (summation of positive terms, any order)
         + L * sum_k |kappa_k| (L/2)^p e^{|Re c_k| L/2} * (representation + evaluation error per point)."""
         L = self.L; t = np.linspace(-L/2, L/2, self.NGRID); h = t[1] - t[0]
         f = np.zeros_like(t, dtype=complex); M1 = 0.0; A = 0.0
@@ -228,7 +240,9 @@ class TestFn:
             A += ab*(1 + 1.5*abs(c)*L*U_RND)
         val = float(np.trapezoid(np.abs(f.real), t))
         per_point = self.rho_rep + ETA_C + 4*U_RND + 1.5*U_RND*max(abs(c) for (_, c, _) in terms)*L + gam(2*len(terms) + 2)
-        return up(val*(1 + gam(24)) + L*h*M1*(1 + 1e-9)/4 + L*A*per_point, 12)
+        # the trapezoid is a sum of NGRID - 1 non-negative terms of <= 3 roundings each (any order of the additions);
+        # A and M1 are sums of len(terms) non-negative terms
+        return up(val*(1 + gam(nsum(self.NGRID - 1, 3))) + L*h*M1*(1 + 1e-9)/4 + L*A*(1 + gam(nsum(len(terms), 8)))*per_point, 12)
     def N1(self, hp):
         """||v e^{hp t}||_1  (>= sup_w |vhat(w)| on Im w = -hp)"""
         return self._rignorm(self._terms(hp, 0))
@@ -255,7 +269,7 @@ class TestFn:
         for e in (L/2, -L/2):
             tot += abs(sum(self.coef[k]*cs[k]**2*np.exp(cs[k]*e) for k in range(len(cs))))
         A = sum(abs(self.coef[k])*abs(cs[k])**2*np.exp(abs(cs[k].real)*L/2) for k in range(len(cs)))
-        return up(tot + 2*A*(self.rho_rep + ETA_C + 6*U_RND + gam(14)), 6)
+        return up(tot + 2*A*(1 + gam(nsum(len(cs), 6)))*(self.rho_rep + ETA_C + 6*U_RND + gam(14)), 8)
     def D3t(self, hp):
         # |d/du vhat(u - i hp)| <= D3t(hp)/|u|^3,  D3t = L1 norm of (t f)-triple-prime + jumps of (t f)'' = (L/2)|f''(+-L/2)|
         cs = self.c + hp; L = self.L
@@ -281,7 +295,7 @@ class TestFn:
         for s_ in (H, -H):
             for m in range(0, n + 1):
                 tot += comb(n, m)*H**m*self._rignorm(self._dpoly_terms(p, n - m, s_))
-        return up(tot, 2*n + 6)
+        return up(tot, nsum(2*(n + 1), 4))
     def _edge2(self, H):
         # sup_{|c|<=H} (|f2(L/2)| + |f2(-L/2)|), f = v e^{ct}: v = v1 = 0 at the ends, so f2(+-L/2) = v2(+-L/2) e^{+-cL/2}
         return up(self._edge_val(self.c)*np.exp(H*self.L/2), 4)
@@ -407,9 +421,9 @@ class PrimeSide:
         e_w = 2*ws*n2*((ETA + 2*U_RND) + (ETA + eps_phase(g0)) + 3*U_RND)   # Lambda(n)/sqrt n, cos(theta~), products
         e_pos = 2*ws*np.sqrt(n2*d2)*((ETA + 2*U_RND)*self.xmax*1.01 + U_RND*v.L)   # log n and node roundings (|g'| <= ||v|| ||v'||)
         e_acc = 2*ws*n2*gam(int(Nmax) + 2*self.nchunks + 4)               # bin accumulation (sequential sums)
-        e_g = 2*float(np.sum(np.abs(Mm)*v.autocorr_err(xg[m])))          # evaluation of g_v at the nodes
-        e_dot = 2*gam(len(Mm) + 2)*float(np.sum(np.abs(Mm*gx)))          # final dot product
-        err = up(e_int + e_w + e_pos + e_acc + e_g + e_dot, 10)
+        e_g = 2*up(float(np.sum(np.abs(Mm)*v.autocorr_err(xg[m]))), nsum(len(Mm), 2))          # evaluation of g_v at the nodes
+        e_dot = 2*gam(len(Mm) + 2)*up(float(np.sum(np.abs(Mm*gx))), nsum(len(Mm), 2))          # final dot product
+        err = up(e_int + e_w + e_pos + e_acc + e_g + e_dot, nsum(6, 6))
         self.last_err = dict(interp=e_int, weights=e_w, position=e_pos, accum=e_acc, g_eval=e_g, dot=e_dot)
         return val, err
 
@@ -423,7 +437,7 @@ def W_arch(v, g0, kind='zeta'):
             if kind == 'zeta': return _mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi)
             return _mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi)
     P30, P60 = _Psi(30), _Psi(60); Psi = float(P30)
-    with _mp.workdps(60): assert abs(P30 - P60) <= PSI_REL*abs(P60), 'mpmath digamma: 30 and 60 digits disagree'   # (F)(iii) consistency check
+    with _mp.workdps(60): assert abs(P30 - P60) <= PSI_REL*abs(P60), 'Psi(g0): 30-digit and 60-digit values disagree'   # (F)(iii) consistency check
     n2c = v.norm2(); n2 = v.norm2_up(); d2 = v.dnorm2_up()
     err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + abs(Psi)*float(v.autocorr_err(np.array([0.0]))[0]) + (3*U_RND + PSI_REL)*abs(Psi)*n2
     return Psi*n2c, up(err, 12)
