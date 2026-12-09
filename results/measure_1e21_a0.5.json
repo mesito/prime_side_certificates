@@ -5,7 +5,9 @@
  "N": 12615662610,
  "nprimes": 568055755,
  "wsum": 224636.26715639327,
- "time": 389.5541687011719,
+ "time": 612.7024285793304,
  "nchunks": 190,
- "nbins": 1162913
+ "nbins": 1162913,
+ "sha256": "5b46ecc10ff512e6a23aa1734cb3c0d335742c37ca60be8e79cdf273c7240194",
+ "phase_code": "ddphase.py v8 (JMP double-word algorithms)"
 }

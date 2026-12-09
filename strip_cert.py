@@ -1,7 +1,7 @@
 """Sub-strip certificates (Theorem 1.1(d)):  find a with
      (i)  on-line domination  sum_j a_j k_j(u) <= 0 on [-U,U]                       (cells.verify_online)
      (ii) D_a(u,h') <= 0 on [-U1,U1] x (0,h1], checked on the boundary (Lemma 5.3)   (cells.verify_strip_boundary)
-     (iii) D_a(0,h0) + eps_D + Cap_a < Marg_a  (Cap_a: at most q off-line pairs in the ring U1 <= |u| <= U, Lemma 4.2)
+     (iii) D_a(0,h0) + eps_D + Cap_a < Marg_a  (Cap_a: at most q off-line pairs in the ring U1 <= |u| <= U, count (Z) of Section 4)
 Then a pair at (g0,h0) forces another off-line pair of depth > h1 within |gamma-g0| <= U.  For the same a the set of
 depths h at the centre with D_a(0,h) + eps_D + Cap_a < Marg_a is certified as well (cells.depth_coverage).
 python3 -P strip_cert.py <dataset> <alpha> <idx> <h1,h1,...> <y0,y0,...:y0,...>  (one y0 list per h1, separated by colons)"""

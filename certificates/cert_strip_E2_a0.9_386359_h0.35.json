@@ -1,0 +1,17 @@
+{
+ "format": "prime-side certificate v8",
+ "kind": "strip",
+ "dataset": "E2",
+ "alpha": 0.9,
+ "idx": 386359,
+ "g0": "0x1.f6d7227beda52p+32",
+ "Lc": "0x1.50496ee71d493p+4",
+ "L": "0x1.2ea87d699a5b8p+4",
+ "U": 30.0,
+ "U1": 12.0,
+ "h1": 0.35,
+ "lp_infeasible": [
+  10.0
+ ],
+ "certificates": []
+}

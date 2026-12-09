@@ -1,4 +1,10 @@
-"""cells.py -- certified cell verifications used by the certificate generators and by the independent verifier.
+"""cells.py -- certified cell verifications used by the certificate generators and by the LP-independent verifier.
+
+Cells are closed intervals [lo, hi] with EXACT double endpoints.  Initial partitions use dyadic steps 2^-k, so that
+lo = i 2^-k and hi = (i+1) 2^-k are exact and consecutive cells share their endpoint; a failing cell is bisected at
+m = fl((lo+hi)/2) into [lo, m] and [m, hi], which again share m.  A cell is evaluated at its midpoint m with the radius
+rad = max(hi - m, m - lo) rounded up (np.nextafter), so every point of the cell is within rad of m, and the union of the
+cells is exactly the interval to be covered: there are no gaps, and no merging tolerance is used anywhere.
 
 All functions bound EXACT quantities of the kernels defined by their stored parameters (a, b, hv, L), using
   * the Fourier/Lipschitz constants of Lemmas 2.2, 5.1, 5.2 (wdcert.TestFn: T1, D2t, D3t, N1s, T1s, D2s, ... -- certified upper bounds),
@@ -8,52 +14,63 @@ All functions bound EXACT quantities of the kernels defined by their stored para
 import numpy as np
 from wdcert import U_RND, ETA, gam, up
 
+def _mid_rad(lo, hi):
+    m = 0.5*(lo + hi)
+    rad = np.nextafter(np.maximum(hi - m, m - lo), np.inf)
+    return m, rad
+
+def dyadic_cells(a, b, k):
+    """cells [i 2^-k, (i+1) 2^-k] covering [a, b] (a = 0 or a multiple of 2^-k), the last one clipped to b if b is not dyadic"""
+    d = 2.0**-k; i0 = int(np.floor(a/d)); i1 = int(np.ceil(b/d))
+    lo = np.arange(i0, i1)*d; hi = np.minimum((np.arange(i0, i1) + 1)*d, b)
+    assert lo[0] <= a and hi[-1] >= b and np.all(lo[1:] == hi[:-1]), 'cells do not tile the interval'
+    return lo, hi
+
 
 # ------------------------------------------------------------------------------------------------------------------
 # on-line domination  sum_j a_j k_j(u) <= 0  on [-U, U]   (Lemma 5.1, adaptive bisection)
 # ------------------------------------------------------------------------------------------------------------------
 class OnlineConsts:
     def __init__(self, fam):
-        self.T1 = np.array([v.T1(0.0) for v in fam]); self.D2t = np.array([v.D2t(0.0) for v in fam]); self.D3t = np.array([v.D3t(0.0) for v in fam])
+        self.T1 = {j: v.T1(0.0) for j, v in enumerate(fam)}; self.D2t = {j: v.D2t(0.0) for j, v in enumerate(fam)}; self.D3t = {j: v.D3t(0.0) for j, v in enumerate(fam)}
 
 
-def verify_online(fam, a, U, consts=None, d0=1e-2, rmin=2.5e-7, max_cells=4_000_000):
+def verify_online(fam, a, U, consts=None, k0=7, kmin=21, max_cells=4_000_000):
     """Certify sum_j p_j k_j(u) <= s * sum_j m_j k_j(u) on [0, U] (hence on [-U, U]) for p = a^+, m = a^-.
     Returns (s, info): s >= 1 is the smallest factor this partition certifies (s = 1 means a itself is certified);
-    s = inf if some cell has no lower bound for the negative side.  For a cell of radius r centred at uc,
-    | |vhat(u)| - |fl vhat(uc)| | <= vhat_err(uc) + ETA |fl vhat(uc)| + r lambda,  lambda = min(T1, D2t/au^2, D3t/au^3), au = uc - r."""
-    act = np.flatnonzero(a != 0); P = [j for j in act if a[j] > 0]; M = [j for j in act if a[j] < 0]
+    s = inf if some cell has no lower bound for the negative side.  For a cell [lo, hi] with midpoint m and radius rad,
+    | |vhat(u)| - |fl vhat(m)| | <= vhat_err(m) + ETA |fl vhat(m)| + rad lambda,  lambda = min(T1, D2t/lo^2, D3t/lo^3)
+    (Lemma 5.1; the D3t term needs the hypotheses of Lemma 2.2, which hold for every kernel of the dictionary)."""
+    act = np.flatnonzero(a != 0)
     if consts is None: consts = OnlineConsts(fam)
-    nJ = len(act); fac = 1 + gam(3*nJ + 10)
-    uc = np.arange(d0/2, U, d0); r = np.full(uc.shape, d0/2)
-    uc = uc[uc - r < U]
+    nJ = len(act); fac = 1 + gam(3*nJ + 10); wmin = 2.0**-kmin
+    lo, hi = dyadic_cells(0.0, U, k0)
     s = 1.0; ncells = 0; nleaf = 0; worst_u = None
-    while len(uc):
-        ncells += len(uc)
+    while len(lo):
+        ncells += len(lo)
         if ncells > max_cells: return np.inf, dict(cells=ncells, reason='too many cells')
-        au = np.maximum(uc - r, 0.0)
+        m, rad = _mid_rad(lo, hi); au = lo
         with np.errstate(divide='ignore'):
             inv2 = np.where(au > 0, 1/np.maximum(au, 1e-300)**2, np.inf); inv3 = np.where(au > 0, 1/np.maximum(au, 1e-300)**3, np.inf)
-        UPv = np.zeros(uc.shape); LOWv = np.zeros(uc.shape)
+        UPv = np.zeros(lo.shape); LOWv = np.zeros(lo.shape)
         for j in act:
-            v = fam[j]; V = np.abs(v.vhat(uc + 0j)); dV = v.vhat_err(uc + 0j) + ETA*V
+            v = fam[j]; V = np.abs(v.vhat(m + 0j)); dV = v.vhat_err(m + 0j) + ETA*V
             lam = np.minimum(consts.T1[j], np.minimum(consts.D2t[j]*inv2, consts.D3t[j]*inv3))
-            if a[j] > 0: UPv += a[j]*(V + dV + lam*r)**2
-            else:        LOWv += (-a[j])*np.maximum(V - dV - lam*r, 0.0)**2
+            if a[j] > 0: UPv += a[j]*(V + dV + lam*rad)**2
+            else:        LOWv += (-a[j])*np.maximum(V - dV - lam*rad, 0.0)**2
         UPv *= fac; LOWv /= fac
-        ok = UPv <= LOWv
-        bad = ~ok
+        bad = ~(UPv <= LOWv)
         if not bad.any(): break
-        ub, rb = uc[bad], r[bad]
-        leaf = rb <= rmin
+        lb, hb, mb = lo[bad], hi[bad], m[bad]
+        leaf = (hb - lb) <= wmin
         if leaf.any():
             nleaf += int(leaf.sum())
             with np.errstate(divide='ignore', invalid='ignore'):
-                ratio = np.where(LOWv[bad][leaf] > 0, UPv[bad][leaf]/np.where(LOWv[bad][leaf] > 0, LOWv[bad][leaf], 1), np.inf)
-            k = int(np.argmax(ratio));
-            if ratio[k] > s: s = float(ratio[k]); worst_u = float(ub[leaf][k])
-        ub, rb = ub[~leaf], rb[~leaf]
-        uc = np.concatenate([ub - rb/2, ub + rb/2]); r = np.concatenate([rb/2, rb/2])
+                lw = LOWv[bad][leaf]; ratio = np.where(lw > 0, UPv[bad][leaf]/np.where(lw > 0, lw, 1), np.inf)
+            k = int(np.argmax(ratio))
+            if ratio[k] > s: s = float(ratio[k]); worst_u = float(mb[leaf][k])
+        lb, hb, mb = lb[~leaf], hb[~leaf], mb[~leaf]
+        lo = np.concatenate([lb, mb]); hi = np.concatenate([mb, hb])
     return s, dict(cells=ncells, unresolved_leaves=nleaf, worst_u=worst_u)
 
 
@@ -88,62 +105,64 @@ def D_eval(fam, a, u, h):
     return D, E
 
 
-def verify_strip_boundary(fam, a, sc, U1, h1, d0=1e-3, rmin=5e-6):
-    """Lemma 5.3: D_a <= 0 on the top edge {h' = h1, 0 <= u <= U1} and the side {u = U1, 0 < h' <= h1} (symmetry in u).
-    Adaptive cells; returns the largest certified cell value (must be <= 0) and the number of cells."""
-    act = np.flatnonzero(a != 0); worst = -np.inf; ncells = 0
-    def run(uc, hc, r, side):
+def verify_strip_boundary(fam, a, sc, U1, h1, k0=10, kmin=17):
+    """Lemma 5.3 with the symmetry in u: D_a <= 0 on the top edge {h' = h1, 0 <= u <= U1} and on the side
+    {u = U1, 0 <= h' <= h1}.  Adaptive cells with exact endpoints; returns the largest certified cell value (must be <= 0)."""
+    act = np.flatnonzero(a != 0); worst = -np.inf; ncells = 0; wmin = 2.0**-kmin
+    def run(lo, hi, side):
         nonlocal worst, ncells
-        while len(uc):
-            ncells += len(uc)
+        while len(lo):
+            ncells += len(lo)
+            m, rad = _mid_rad(lo, hi)
+            if side: uc, hc, au = np.full(m.shape, U1), m, np.full(m.shape, U1)
+            else:    uc, hc, au = m, np.full(m.shape, h1), lo
             D, E = D_eval(fam, a, uc, hc)
-            au = np.maximum(np.abs(uc) - (r if not side else 0.0), 0.0)
             Lip = sum(2*abs(a[j])*sc.grad(j, au) for j in act)
-            val = up(D + Lip*r + E, 4) if False else D + up(Lip*r, 3) + E + gam(4)*np.abs(D)
-            bad = val > 0
-            done = ~bad | (r <= rmin)
+            val = D + up(Lip*rad, 3) + E + gam(4)*np.abs(D)
+            bad = val > 0; leaf = (hi - lo) <= wmin
+            done = ~bad | leaf
             if done.any(): worst = max(worst, float(np.max(val[done])))
-            keep = bad & (r > rmin)
+            keep = bad & ~leaf
             if not keep.any(): break
-            uk, hk, rk = uc[keep], hc[keep], r[keep]
-            if side: uc, hc = np.concatenate([uk, uk]), np.concatenate([hk - rk/2, hk + rk/2])
-            else:    uc, hc = np.concatenate([uk - rk/2, uk + rk/2]), np.concatenate([hk, hk])
-            r = np.concatenate([rk/2, rk/2])
-    uc = np.arange(d0/2, U1, d0); run(uc, np.full(uc.shape, h1), np.full(uc.shape, d0/2), side=False)
-    hc = np.arange(d0/2, h1, d0); run(np.full(hc.shape, U1), hc, np.full(hc.shape, d0/2), side=True)
+            lk, hk, mk = lo[keep], hi[keep], m[keep]
+            lo = np.concatenate([lk, mk]); hi = np.concatenate([mk, hk])
+    run(*dyadic_cells(0.0, U1, k0), side=False)
+    run(*dyadic_cells(0.0, h1, k0), side=True)
     return worst, ncells
 
 
-def depth_coverage(fam, a, Marg, cap, h0, hmax=0.5, d0=1e-3, rmin=1e-5, block=0.01):
-    """certified set of depths h in (0, hmax] at u = 0 with D_a(0,h) + Cap_a < Marg_a (cells with the Lipschitz constant
-    |d/dh D_a| <= 4 sum |a_j| T1s(H) N1s(H), H the upper end of the 0.01-block of the cell).  Returns the maximal
-    certified interval containing h0 (or None) as [lo, hi]."""
-    act = np.flatnonzero(a != 0)
+def depth_coverage(fam, a, Marg, cap, h0, hmax=0.5, k0=10, kmin=17, kblock=6):
+    """certified set of depths h in [0, hmax] at u = 0 with D_a(0,h) + Cap_a < Marg_a (cells with exact endpoints and the
+    Lipschitz constant |d/dh D_a| <= 4 sum |a_j| T1s(H) N1s(H), H = the upper end of the dyadic block of width 2^-kblock
+    containing the cell).  Returns the maximal certified interval [lo, hi] containing h0 (or None); adjacent certified
+    cells are merged only when they share an endpoint exactly."""
+    act = np.flatnonzero(a != 0); wmin = 2.0**-kmin; B = 2.0**-kblock
     lipblk = {}
-    def lip(hc, r):
-        H = np.minimum(np.ceil((hc + r)/block)*block, hmax + block)
-        out = np.zeros(hc.shape)
+    def lip(hi):
+        H = np.ceil(hi/B)*B                                  # exact dyadic, >= hi
+        out = np.zeros(hi.shape)
         for Hb in np.unique(H):
             if Hb not in lipblk: lipblk[Hb] = up(4*sum(abs(a[j])*fam[j].T1s(Hb)*fam[j].N1s(Hb) for j in act), 6)
             out[H == Hb] = lipblk[Hb]
         return out
-    good = []                       # list of certified intervals
-    hc = np.arange(d0/2, hmax, d0); r = np.full(hc.shape, d0/2)
-    while len(hc):
-        D, E = D_eval(fam, a, np.zeros(hc.shape), hc)
-        val = D + up(lip(hc, r)*r, 3) + E + cap + gam(4)*(np.abs(D) + cap)
+    good = []
+    lo, hi = dyadic_cells(0.0, hmax, k0)
+    while len(lo):
+        m, rad = _mid_rad(lo, hi)
+        D, E = D_eval(fam, a, np.zeros(m.shape), m)
+        val = D + up(lip(hi)*rad, 3) + E + cap + gam(4)*(np.abs(D) + cap)
         ok = val < Marg - gam(4)*abs(Marg)
-        for h_, r_ in zip(hc[ok], r[ok]): good.append((h_ - r_, h_ + r_))
-        keep = ~ok & (r > rmin)
-        hk, rk = hc[keep], r[keep]
-        hc = np.concatenate([hk - rk/2, hk + rk/2]); r = np.concatenate([rk/2, rk/2])
+        good += list(zip(lo[ok], hi[ok]))
+        keep = ~ok & ((hi - lo) > wmin)
+        lk, hk, mk = lo[keep], hi[keep], m[keep]
+        lo = np.concatenate([lk, mk]); hi = np.concatenate([mk, hk])
     if not good: return None
     good.sort(); merged = [list(good[0])]
-    for lo, hi in good[1:]:
-        if lo <= merged[-1][1] + 1e-15: merged[-1][1] = max(merged[-1][1], hi)
-        else: merged.append([lo, hi])
-    for lo, hi in merged:
-        if lo <= h0 <= hi: return [float(lo), float(min(hi, hmax))]
+    for l_, h_ in good[1:]:
+        if l_ <= merged[-1][1]: merged[-1][1] = max(merged[-1][1], h_)       # exact adjacency or overlap only
+        else: merged.append([l_, h_])
+    for l_, h_ in merged:
+        if l_ <= h0 <= h_: return [float(l_), float(h_)]
     return None
 
 

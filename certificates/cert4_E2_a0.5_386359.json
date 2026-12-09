@@ -1,0 +1,425 @@
+{
+ "format": "prime-side certificate v8",
+ "kind": "isolated",
+ "dataset": "E2",
+ "alpha": 0.5,
+ "idx": 386359,
+ "g0": "0x1.f6d7227beda52p+32",
+ "Lc": "0x1.50496ee71d493p+4",
+ "L": "0x1.50496ee71d493p+3",
+ "U": 30.0,
+ "region": true,
+ "scan": [
+  {
+   "y0": 0.049999999999999996,
+   "lp_feasible": true
+  },
+  {
+   "y0": 0.09999999999999999,
+   "lp_feasible": true
+  },
+  {
+   "y0": 0.19999999999999998,
+   "lp_feasible": true
+  },
+  {
+   "y0": 0.3,
+   "lp_feasible": true
+  },
+  {
+   "y0": 0.5,
+   "lp_feasible": true
+  },
+  {
+   "y0": 0.75,
+   "lp_feasible": true
+  },
+  {
+   "y0": 1.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 1.25,
+   "lp_feasible": true
+  },
+  {
+   "y0": 1.5,
+   "lp_feasible": true
+  },
+  {
+   "y0": 2.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 2.5,
+   "lp_feasible": true
+  },
+  {
+   "y0": 3.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 4.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 5.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 6.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 8.0,
+   "lp_feasible": true
+  },
+  {
+   "y0": 10.0,
+   "lp_feasible": true
+  }
+ ],
+ "certificates": [
+  {
+   "y0": 6.0,
+   "u0": "0x0.0p+0",
+   "h0": "0x1.245265fe2ce0dp-2",
+   "kernels": [
+    {
+     "label": [
+      "quad",
+      1.0,
+      1.0,
+      0.7,
+      0.0
+     ],
+     "params": [
+      "0x0.0p+0",
+      "0x1.84c11bb5c7a78p+3",
+      "0x1.85c332a83bd66p-5",
+      "0x1.d6cd34dd29000p+2"
+     ],
+     "weight": "0x1.9280f9ed4fdd6p-8"
+    },
+    {
+     "label": [
+      "pn",
+      1.0,
+      0.5,
+      0.4,
+      1
+     ],
+     "params": [
+      "0x1.2d07fd387eae8p-5",
+      "0x1.c1f3ba5c4c662p+5",
+      "0x1.85c332a83bd66p-6",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "0x1.a2cad17b5c24fp-8"
+    },
+    {
+     "label": [
+      "pn",
+      3.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.ab8e8726b4435p-4",
+      "0x1.9e2eb3aa02c92p-2",
+      "0x1.245265fe2ce0dp-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.11a1968c97f6ap-10"
+    },
+    {
+     "label": [
+      "pn",
+      4.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.7773e3115cdd1p-4",
+      "0x1.c6f41660994c1p-3",
+      "0x1.85c332a83bd66p-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.31ed88ced88eep-2"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.7,
+      1
+     ],
+     "params": [
+      "0x1.ebb857c6152c1p-4",
+      "0x1.6f91f0a09edd7p-2",
+      "0x1.e733ff524acc0p-1",
+      "0x1.d6cd34dd29000p+2"
+     ],
+     "weight": "-0x1.9f37629344f23p-3"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.4,
+      1
+     ],
+     "params": [
+      "0x1.2d07c7791d1d4p-3",
+      "0x1.30aeab0676135p+0",
+      "0x1.e733ff524acc0p-1",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "-0x1.6f971597452b5p-6"
+    },
+    {
+     "label": [
+      "cosh",
+      6.0,
+      1.0,
+      1.0,
+      0.0
+     ],
+     "params": [
+      "0x1.d4b529c3eb383p-2",
+      "0x0.0p+0",
+      "0x1.245265fe2ce0dp-2",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "-0x1.cb80d72b46e94p-2"
+    },
+    {
+     "label": [
+      "cosh",
+      6.0,
+      1.0,
+      0.4,
+      0.0
+     ],
+     "params": [
+      "0x1.91e735a2e0b42p-1",
+      "0x0.0p+0",
+      "0x1.245265fe2ce0dp-2",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "-0x1.c2b593d3af39ap-7"
+    }
+   ]
+  },
+  {
+   "y0": 8.0,
+   "u0": "0x0.0p+0",
+   "h0": "0x1.85c332a83bd66p-2",
+   "kernels": [
+    {
+     "label": [
+      "pn",
+      1.0,
+      0.5,
+      0.4,
+      1
+     ],
+     "params": [
+      "0x1.2d07fd387eae8p-5",
+      "0x1.c1f3ba5c4c662p+5",
+      "0x1.85c332a83bd66p-6",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "0x1.8afc3d5cd6b62p-10"
+    },
+    {
+     "label": [
+      "pn",
+      3.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.ab8e8726b4435p-4",
+      "0x1.9e2eb3aa02c92p-2",
+      "0x1.245265fe2ce0dp-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.3a53865c53c92p-4"
+    },
+    {
+     "label": [
+      "pn",
+      4.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.7773e3115cdd1p-4",
+      "0x1.c6f41660994c1p-3",
+      "0x1.85c332a83bd66p-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.8ca1a2f4aa43ap-3"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.7,
+      1
+     ],
+     "params": [
+      "0x1.ebb857c6152c1p-4",
+      "0x1.6f91f0a09edd7p-2",
+      "0x1.e733ff524acc0p-1",
+      "0x1.d6cd34dd29000p+2"
+     ],
+     "weight": "-0x1.491f519553cbdp-3"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.4,
+      1
+     ],
+     "params": [
+      "0x1.2d07c7791d1d4p-3",
+      "0x1.30aeab0676135p+0",
+      "0x1.e733ff524acc0p-1",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "-0x1.d8b15cd70d6d8p-7"
+    },
+    {
+     "label": [
+      "cosh",
+      6.0,
+      1.0,
+      1.0,
+      0.0
+     ],
+     "params": [
+      "0x1.d4b529c3eb383p-2",
+      "0x0.0p+0",
+      "0x1.245265fe2ce0dp-2",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "-0x1.182a5941c1b1ep-1"
+    },
+    {
+     "label": [
+      "cosh",
+      6.0,
+      1.0,
+      0.4,
+      0.0
+     ],
+     "params": [
+      "0x1.91e735a2e0b42p-1",
+      "0x0.0p+0",
+      "0x1.245265fe2ce0dp-2",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "-0x1.795a9f15a4bcbp-8"
+    }
+   ]
+  },
+  {
+   "y0": 10.0,
+   "u0": "0x0.0p+0",
+   "h0": "0x1.e733ff524acc0p-2",
+   "kernels": [
+    {
+     "label": [
+      "pn",
+      3.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.ab8e8726b4435p-4",
+      "0x1.9e2eb3aa02c92p-2",
+      "0x1.245265fe2ce0dp-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.b1d9ecc9cdcdbp-4"
+    },
+    {
+     "label": [
+      "pn",
+      4.0,
+      4.0,
+      1.0,
+      1
+     ],
+     "params": [
+      "0x1.7773e3115cdd1p-4",
+      "0x1.c6f41660994c1p-3",
+      "0x1.85c332a83bd66p-1",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "0x1.117b4076646b7p-3"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.7,
+      1
+     ],
+     "params": [
+      "0x1.ebb857c6152c1p-4",
+      "0x1.6f91f0a09edd7p-2",
+      "0x1.e733ff524acc0p-1",
+      "0x1.d6cd34dd29000p+2"
+     ],
+     "weight": "-0x1.0aa7be9eeb3c8p-3"
+    },
+    {
+     "label": [
+      "pn",
+      5.0,
+      4.0,
+      0.4,
+      1
+     ],
+     "params": [
+      "0x1.2d07c7791d1d4p-3",
+      "0x1.30aeab0676135p+0",
+      "0x1.e733ff524acc0p-1",
+      "0x1.0d078bec176dcp+2"
+     ],
+     "weight": "-0x1.9c61795651cb4p-7"
+    },
+    {
+     "label": [
+      "cosh",
+      6.0,
+      1.0,
+      1.0,
+      0.0
+     ],
+     "params": [
+      "0x1.d4b529c3eb383p-2",
+      "0x0.0p+0",
+      "0x1.245265fe2ce0dp-2",
+      "0x1.50496ee71d493p+3"
+     ],
+     "weight": "-0x1.3c4a7cbc1ac21p-1"
+    }
+   ]
+  }
+ ]
+}

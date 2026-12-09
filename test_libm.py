@@ -8,8 +8,9 @@ U = 2.0**-53
 rng = np.random.default_rng(2026)
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 20000
 def rel(c, e):
-    e = complex(e) if isinstance(e, mp.mpc) else float(e)
-    return abs(c - e)/abs(e) if e != 0 else abs(c)
+    """relative error of the computed double c w.r.t. the 40-digit value e, evaluated in 40-digit arithmetic"""
+    c = mp.mpf(float(c)) if not isinstance(e, mp.mpc) else mp.mpc(complex(c))
+    return float(abs(c - e)/abs(e)) if e != 0 else float(abs(c))
 res = {}
 def run(name, xs, fnp, fmp, comp=False):
     worst = 0.0
@@ -17,8 +18,8 @@ def run(name, xs, fnp, fmp, comp=False):
     for x, c in zip(xs, vals):
         e = fmp(x)
         if comp:
-            e = mp.mpc(e); er = mp.re(e); ei = mp.im(e)
-            w = max(abs(c.real - float(er))/abs(float(er)) if er != 0 else 0, abs(c.imag - float(ei))/abs(float(ei)) if ei != 0 else 0)
+            e = mp.mpc(e); er, ei = mp.re(e), mp.im(e)
+            w = max(float(abs(mp.mpf(c.real) - er)/abs(er)) if er != 0 else 0.0, float(abs(mp.mpf(c.imag) - ei)/abs(ei)) if ei != 0 else 0.0)
         else:
             w = rel(c, e)
         worst = max(worst, w)
@@ -42,4 +43,4 @@ print('platform', platform.platform(), 'numpy', np.__version__, 'mpmath', mp.__v
 lim = {'complex sinh (componentwise)': 10, 'complex exp  (componentwise)': 10, 'complex division (normwise)': 8}
 bad = [k for k, v in res.items() if v > lim.get(k, 4)]
 assert not bad, f'hypothesis (F) violated: {bad}'
-print('hypothesis (F) holds on all samples')
+print('all observed errors are within the bounds of hypothesis (F) (an empirical check, not a proof of (F))')

@@ -336,11 +336,11 @@ def sieve_prime_powers(N):
     o = np.argsort(n); return n[o].astype(float), Lam[o]
 
 def eps_phase(g0, r=5e-4):
-    """bound for |theta~ - theta| of ddphase.cos_phase (Section 8.1): anchor rounded to double (u 2pi), final rounding of the
-    reduced dd phase (u 2pi), and <= 64 u^2 (g0 r) for the <= 30 double-double operations on quantities of size <= g0 r(1+r)
-    (Dekker products are exact; each two_sum/quick_two_sum based addition loses <= 3u^2 of its operands, each dd product
-    <= 5u^2 relative), plus the 50-digit anchor (1e-45 g0 log n, negligible)."""
-    return 1.01*(4*np.pi*U_RND + 64*U_RND**2*g0*r + 1e-45*g0*60)
+    """bound for |theta~ - theta| of ddphase.cos_phase (Section 8.1): the double-word evaluation of g0 log(1+x) has relative
+    error <= 16.3 u^2 (division 3.5u^2, Horner 4.11u^2, last product 7u^2, product by g0 1.51u^2), the addition of the anchor
+    3.01u^2 of (g0 r + 2pi), the six additions of the reduction 6 * 3.01u^2 * 2^27 * 2pi, the anchor 2pi u^2 + 1e-48 g0 log n,
+    the final rounding to a double and the range adjustment 6 pi u.  We use 1.01 (6 pi u + 24 u^2 g0 r) + 1e-20."""
+    return 1.01*(6*np.pi*U_RND + 24*U_RND**2*g0*r) + 1e-20
 
 class PrimeSide:
     """holds Lambda(n)/sqrt(n) and log n for n <= e^L (or a pre-binned measure); evaluates W_prime(v, g0).
@@ -400,9 +400,10 @@ def W_arch(v, g0, kind='zeta'):
     """(1/2pi) int |vhat(u)|^2 Psi(g0+u) du with Psi(r) = Re psi(1/4+ir/2) - log pi (zeta) or
        Re psi(3/4+ir/2) + log(5/pi) (DH).  Exact value Psi(g0)||v||_2^2 plus an error bounded through
        |Psi'| <= 3/|r| on |u| <= g0/2 and |Psi'| <= 10 elsewhere (Lemma 8.1), plus the floating-point errors."""
-    import mpmath as _mp; _mp.mp.dps = 30
-    if kind == 'zeta': Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi))
-    else:              Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi))
+    import mpmath as _mp
+    with _mp.workdps(30):                                   # local precision context (no global side effect)
+        if kind == 'zeta': Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi))
+        else:              Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi))
     n2c = v.norm2(); n2 = v.norm2_up(); d2 = v.dnorm2_up()
     err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + abs(Psi)*float(v.autocorr_err(np.array([0.0]))[0]) + 3*U_RND*abs(Psi)*n2
     return Psi*n2c, up(err, 12)

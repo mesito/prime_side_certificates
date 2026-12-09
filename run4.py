@@ -1,5 +1,5 @@
-"""general certificate at a list of centres:  python3 -P run3.py <dataset> <alpha> <idx,idx,...|g0:...> [--region]
-dataset in E2,E3,B,1e21,DH.  Writes results4_<dataset>_a<alpha>.jsonl"""
+"""run4.py -- certificates at the grid targets (Tables 2-5): python3 -P run4.py <E2|E3|B|1e21> <alpha> <idx,...> [--region]
+(dataset in E2, E3, B, 1e21; writes results/results4_<dataset>_a<alpha>.jsonl)"""
 import sys, json, time, os
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
