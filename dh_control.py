@@ -1,4 +1,4 @@
-"""dh_control7.py -- Davenport-Heilbronn negative control (Section 11): identity and certificates at true and wrong targets.
+"""dh_control.py -- Davenport-Heilbronn negative control (Section 11): identity and certificates at true and wrong targets.
 Conditional on Hypothesis 11.1 (|E_f(t)| <= 3) for the zeros outside the window."""
 import sys, os, json; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np

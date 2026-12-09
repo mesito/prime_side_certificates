@@ -1,5 +1,5 @@
 {
- "format": "prime-side certificate v8",
+ "format": "prime-side certificate v9",
  "kind": "strip",
  "dataset": "E2",
  "alpha": 0.9,
@@ -10,6 +10,7 @@
  "U": 30.0,
  "U1": 12.0,
  "h1": 0.225,
+ "h1_exact": "0x1.ccccccccccccdp-3",
  "lp_infeasible": [],
  "certificates": [
   {

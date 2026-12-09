@@ -10,14 +10,15 @@
  "prime_side": {
   "n_prime_powers": 9194432
  },
- "verifier": "verify_cert.py v8",
+ "verifier": "verify_cert.py v9",
  "U1": 12.0,
  "h1": 0.35,
+ "h1_exact": "0x1.6666666666667p-2",
  "Nbar": 165.03103502672454,
  "q_far": 82.0,
  "lp_infeasible": [
   10.0
  ],
  "certs": [],
- "time": 1.621246337890625e-05
+ "time": 2.2649765014648438e-05
 }

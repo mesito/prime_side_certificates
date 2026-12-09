@@ -35,7 +35,7 @@ json.dump(dict(n_certified=len(good), n_stored=len(allc), min_slack=min(c['slack
 
 g0short = lambda g: '$10^{21}$' if g >= 1e20 else f'{g:.3f}'
 with open(OUT + 'tab_summary.tex', 'w') as fh:
-    fh.write(r"\begin{table}[ht]\centering\footnotesize\caption{Smallest certified depth $y^\ast$ ($h_0=y^\ast/\cL$) at $u_0=0$, by height and prime cutoff $\alpha$ (isolated form, Theorem~\ref{thm:main}\ref{it:a}; all values from the verifier, Section~\ref{sec:comp}); mech.\ P: pure negative certificate (Corollary~\ref{cor:pos}, $n_+=0$), Q: mixed certificate with positive weights (Corollary~\ref{cor:quad}); ``all above'': every grid value $y_0\ge y^\ast$ certified. The grid rows certify the grid depths only; continuous statements are in Table~\ref{tab:region}.}\label{tab:summary}" "\n"
+    fh.write(r"\begin{table}[ht]\centering\footnotesize\caption{Smallest certified depth $y^\ast$ ($h_0=y^\ast/\cL$) at $u_0=0$, by height and prime cutoff $\alpha$ (isolated form, Theorem~\ref{thm:main}\ref{it:a}; all values from the verifier, Section~\ref{sec:comp}); mech.\ P: pure negative certificate (Corollary~\ref{cor:pos}, $n_+=0$), Q: mixed certificate with positive weights (of the kind of Corollary~\ref{cor:quad}, not necessarily a single quadrupole kernel); ``all above'': every grid value $y_0\ge y^\ast$ certified. The grid rows certify the grid depths only; continuous statements are in Table~\ref{tab:region}.}\label{tab:summary}" "\n"
              r"\begin{tabular}{@{}llrrrrrl@{}}\toprule height & $\gamma_0$ & $\alpha$ & $e^{L}$ & $y^\ast$ & $h_0$ & slack at $y^\ast$ & mech. / all above \\ \midrule" "\n")
     for ds in ('E2', 'E3', 'B', '1e21'):
         for r in sorted(by.get(ds, []), key=lambda r: (-r['alpha'], r['g0'])):
@@ -47,7 +47,7 @@ with open(OUT + 'tab_summary.tex', 'w') as fh:
 
 CAP = (r"$D_a(0,h_0)$ (including the rounding bound $\ve_D$) and $\widetilde\Marg_a$ as in Theorem~\ref{thm:main} and Remark~\ref{rem:certified}; ``cells'': number of cells of the adaptive verification of \eqref{eq:dom} on $[0,U]$; $n_+$ the number of positive weights; tails $=\sum|a_j|\Tail_{v_j}$, $\Err=\sum|a_j|\Err_{v_j}$ (both already subtracted in $\widetilde\Marg_a$). The slack is $\widetilde\Marg_a-D_a(0,h_0)>0$; $D_a$ is rounded up, $\widetilde\Marg_a$ and the slack down.")
 def block(fh, r, full=True):
-    fh.write(r"\par\medskip\noindent " + f"{NAME[r['dataset']]}, $\\gamma_0={g0s(r['g0'])}$, $\\alpha={r['alpha']}$, $\\cL={r['Lc']:.3f}$, $L={r['L']:.3f}$, prime powers $n<e^L$" + "\n\n" + HEAD)
+    fh.write(r"\par\medskip\noindent " + f"{NAME[r['dataset']]}, $\\gamma_0{'=' if r['g0'] >= 1e20 else '\\approx'}{g0s(r['g0'])}$, $\\alpha={r['alpha']}$, $\\cL={r['Lc']:.3f}$, $L={r['L']:.3f}$, prime powers $n<e^L$" + "\n\n" + HEAD)
     for c in certified(r):
         if full or c['y0'] == r['ystar']: fh.write(crow(c) + "\n")
     fh.write(r"\bottomrule\end{tabular}" "\n")
@@ -60,7 +60,8 @@ def tables(fname, groups, caption, label):
                 block(fh, r, full)
                 if not full:
                     fails, lpf = scan_ok(r)
-                    fh.write(f"\\par\\noindent{{\\scriptsize (only the row $y_0=y^\\ast$ is shown; all grid values above it certified{' except '+str(fails) if fails else ''}{'; LP failure at '+str(lpf) if lpf else ''})}}\\par\n")
+                    fmt = lambda xs: '$' + ',\\ '.join(f'{x:g}' for x in xs) + '$'
+                    fh.write(f"\\par\\noindent{{\\scriptsize (only the row $y_0=y^\\ast$ is shown; " + (f"grid values above it not certified: {fmt(fails)}" if fails else "all grid values above it certified") + (f"; no LP solution at {fmt(lpf)}" if lpf else '') + ")}\\par\n")
             fh.write(r"\end{table}" "\n")
 E2 = sorted(by.get('E2', []), key=lambda r: (-r['alpha'], r['g0'])); main = [r for r in E2 if r['idx'] == 386359]; other = [r for r in E2 if r['idx'] != 386359]
 tables('tab_E2.tex', [([r], True) for r in main] + ([(other, False)] if other else []), r"Certificates at height $8.44\times10^{9}$, $U=30$. " + CAP, 'tab:E2')
@@ -71,7 +72,7 @@ meta = json.load(open(os.path.join(HERE, 'results/measure_1e21_a0.5.json')))
 thin = lambda n: f"{n:,}".replace(',', '\\,')
 with open(OUT + 'tab_1e21.tex', 'w') as fh:
     r21 = by.get('1e21', [])
-    fh.write(f"At $\\gamma_0=10^{{21}}$ ($\\cL={meta['Lc']:.3f}$) no zero of $\\zeta$ is used: the centre is the integer $10^{{21}}$ itself. The prime side for $\\alpha=0.5$ runs over the primes up to $N=\\lfloor e^{{L}}\\rfloor={thin(meta['N'])}$ ($\\pi(N)={thin(meta['nprimes'])}$ primes and the higher prime powers), streamed through a segmented sieve with double-word phases; the binned measure ({thin(meta['nbins'])} bins, SHA-256 \\texttt{{{meta.get('sha256','')[:16]}\\dots}}) is computed once, and the dictionary and the certificates are then independent of the primes. The verifier rebuilt the measure from the primes and used the rebuilt one" + (f" (it differs from the measure stored before the change of the phase code by at most ${sci_up(r21[0]['prime_side']['max_abs_diff_vs_stored'])}$ per bin)" if r21 and 'max_abs_diff_vs_stored' in r21[0]['prime_side'] else '') + ".\n\n")
+    fh.write(f"At $\\gamma_0=10^{{21}}$ ($\\cL={meta['Lc']:.3f}$) no zero of $\\zeta$ is used: the centre is the integer $10^{{21}}$ itself. The prime side for $\\alpha=0.5$ runs over the primes up to $N=\\lfloor e^{{L}}\\rfloor={thin(meta['N'])}$ ($\\pi(N)={thin(meta['nprimes'])}$ primes and the higher prime powers), streamed through a segmented sieve with double-word phases; the binned measure ({thin(meta['nbins'])} bins, SHA-256 \\texttt{{{meta.get('sha256','')[:16]}\\dots}}) is computed once, and the dictionary and the certificates are then independent of the primes. The verifier rebuilt the measure from the primes and used the rebuilt one" + (f" (it differs from the measure stored before the change of the phase code by at most ${sci_up(r21[0]['prime_side']['max_abs_diff_vs_stored'])}$ per bin; the change is the two-step reduction of Section~\\ref{{sec:alg}})" if r21 and 'max_abs_diff_vs_stored' in r21[0]['prime_side'] else '') + ".\n\n")
     if r21:
         r = r21[0]
         fh.write(r"\begin{table}[ht]\centering\scriptsize\caption{Certificates at $\gamma_0=10^{21}$, $U=30$, $\alpha=0.5$ (columns as in Table~\ref{tab:E2}); " + f"$\\pi({thin(meta['N'])})={thin(meta['nprimes'])}$, $\\Sigma_w={meta['wsum']:.1f}$." + r"}\label{tab:1e21}" "\n" + HEAD)
@@ -98,5 +99,5 @@ with open(OUT + 'fig_region.tex', 'w') as fh:
         fh.write(f"{NAME[r['dataset']]} & {g0s(r['g0'])} & {r['alpha']} & {dep} & {iv} \\\\\n")
     fh.write(r"\bottomrule\end{tabular}\end{table}" "\n")
     if os.path.exists(OUT + 'fig_union_E2.pdf'):
-        fh.write(r"\begin{figure}[ht]\centering\includegraphics[width=\textwidth]{fig_union_E2.pdf}\caption{Union of the excluded regions (grey) at $\gamma_0=8\,436\,261\,499.928301$ for $\alpha=0.9$ (left), $0.75$ (middle) and $0.5$ (right); the black curve is the lower edge, the dots the targets $(0,y_0/\cL)$ of the certificates; vertical axis $h'\cL$.}\label{fig:region}\end{figure}" "\n")
+        fh.write(r"\begin{figure}[ht]\centering\includegraphics[width=\textwidth]{fig_union_E2.pdf}\caption{Union of the excluded regions (grey) at $\gamma_0\approx8\,436\,261\,499.928301$ for $\alpha=0.9$ (left), $0.75$ (middle) and $0.5$ (right); the black curve is the lower edge, the dots the targets $(0,y_0/\cL)$ of the certificates; vertical axis $h'\cL$.}\label{fig:region}\end{figure}" "\n")
 print('tables written:', len(good), 'certified of', len(allc))

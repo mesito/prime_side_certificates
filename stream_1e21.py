@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 import mpmath as mp
 from wdcert import *
+SEG = 1 << 26                        # sieve segment length
 from ddphase import cos_phase
 
 def build_measure(alpha, log=print):
@@ -27,7 +28,7 @@ def build_measure(alpha, log=print):
     nn = pp[:, 0].astype(float); ww = pp[:, 1]/np.sqrt(nn)
     ps.accumulate(M, np.log(nn), ww*cos_phase(nn, g0)); wsum += float(np.sum(np.abs(ww)))
     log('prime powers k>=2:', len(nn))
-    SEG = 1 << 26; cnt = 0; lo = 2
+    cnt = 0; lo = 2
     while lo <= N:
         hi = min(lo + SEG, N + 1)
         seg = np.ones(hi - lo, dtype=bool)
@@ -41,8 +42,11 @@ def build_measure(alpha, log=print):
         ps.accumulate(M, np.log(pr), w*cos_phase(pr, g0)); wsum += float(np.sum(w)); cnt += len(pr)
         lo = hi
         if (lo // SEG) % 40 == 0: log(f'  segment to {lo:.3e}: primes so far {cnt}, {time.time()-t0:.0f}s')
-    meta = dict(alpha=alpha, L=L, Lc=Lc, N=N, nprimes=cnt, wsum=wsum, time=time.time()-t0, nchunks=int(np.ceil(N/SEG)) + 2, nbins=ps.nb,
-                sha256=hashlib.sha256(M.tobytes()).hexdigest(), phase_code='ddphase.py v8 (JMP double-word algorithms)')
+    nchunks = int(np.ceil(N/SEG)) + 2
+    # wsum is a COMPUTED sum: every term passes through at most SEG additions inside its np.sum and nchunks + 2 later ones;
+    # the verifier converts it into an upper bound with wdcert.sum_upper(wsum, sum_path_max)
+    meta = dict(alpha=alpha, L=L, Lc=Lc, N=N, nprimes=cnt, wsum=wsum, seg=SEG, sum_path_max=SEG + nchunks + 2, time=time.time()-t0, nchunks=nchunks, nbins=ps.nb,
+                sha256=hashlib.sha256(M.tobytes()).hexdigest(), phase_code='ddphase.py v9 (JMP double-word algorithms, two-step reduction, interval anchors)')
     return M, meta
 
 if __name__ == '__main__':

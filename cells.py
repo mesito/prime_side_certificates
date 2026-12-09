@@ -59,14 +59,15 @@ def verify_online(fam, a, U, consts=None, k0=7, kmin=21, max_cells=4_000_000):
             if a[j] > 0: UPv += a[j]*(V + dV + lam*rad)**2
             else:        LOWv += (-a[j])*np.maximum(V - dV - lam*rad, 0.0)**2
         UPv *= fac; LOWv /= fac
-        bad = ~(UPv <= LOWv)
+        bad = ~(UPv <= LOWv) | ~np.isfinite(UPv) | ~np.isfinite(LOWv)
         if not bad.any(): break
         lb, hb, mb = lo[bad], hi[bad], m[bad]
         leaf = (hb - lb) <= wmin
         if leaf.any():
             nleaf += int(leaf.sum())
             with np.errstate(divide='ignore', invalid='ignore'):
-                lw = LOWv[bad][leaf]; ratio = np.where(lw > 0, UPv[bad][leaf]/np.where(lw > 0, lw, 1), np.inf)
+                lw = LOWv[bad][leaf]; uw = UPv[bad][leaf]; fin = np.isfinite(lw) & np.isfinite(uw) & (lw > 0)
+                ratio = np.where(fin, uw/np.where(fin, lw, 1), np.inf)
             k = int(np.argmax(ratio))
             if ratio[k] > s: s = float(ratio[k]); worst_u = float(mb[leaf][k])
         lb, hb, mb = lb[~leaf], hb[~leaf], mb[~leaf]
@@ -118,8 +119,10 @@ def verify_strip_boundary(fam, a, sc, U1, h1, k0=10, kmin=17):
             else:    uc, hc, au = m, np.full(m.shape, h1), lo
             D, E = D_eval(fam, a, uc, hc)
             Lip = sum(2*abs(a[j])*sc.grad(j, au) for j in act)
-            val = D + up(Lip*rad, 3) + E + gam(4)*np.abs(D)
-            bad = val > 0; leaf = (hi - lo) <= wmin
+            lr = up(Lip*rad, 3)
+            val = D + lr + E + gam(4)*(np.abs(D) + lr + E)
+            val = np.where(np.isfinite(val), val, np.inf)                 # a non-finite value is never accepted
+            bad = ~(val <= 0); leaf = (hi - lo) <= wmin
             done = ~bad | leaf
             if done.any(): worst = max(worst, float(np.max(val[done])))
             keep = bad & ~leaf
@@ -150,8 +153,9 @@ def depth_coverage(fam, a, Marg, cap, h0, hmax=0.5, k0=10, kmin=17, kblock=6):
     while len(lo):
         m, rad = _mid_rad(lo, hi)
         D, E = D_eval(fam, a, np.zeros(m.shape), m)
-        val = D + up(lip(hi)*rad, 3) + E + cap + gam(4)*(np.abs(D) + cap)
-        ok = val < Marg - gam(4)*abs(Marg)
+        lr = up(lip(hi)*rad, 3)
+        val = D + lr + E + cap + gam(5)*(np.abs(D) + lr + E + cap)
+        ok = np.isfinite(val) & (val < Marg - gam(4)*abs(Marg))
         good += list(zip(lo[ok], hi[ok]))
         keep = ~ok & ((hi - lo) > wmin)
         lk, hk, mk = lo[keep], hi[keep], m[keep]

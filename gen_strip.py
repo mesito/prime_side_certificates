@@ -17,7 +17,8 @@ def sci_dn_neg(v):                       # worst cells are negative: print an up
     return f"$-{m}\\times10^{{{e}}}$"
 NAME = {'E2': r'$8.44\times10^{9}$', 'E3': r'$3.06\times10^{10}$', 'B': r'$3.00\times10^{12}$', '1e21': r'$10^{21}$'}
 files = [json.load(open(fn)) for fn in sorted(glob.glob(os.path.join(HERE, 'verified/verified_strip_*.json')))]
-rows = []; groups = {}; infeas = {}
+rows = []; groups = {}; infeas = {}; h1x = {d['h1']: float.fromhex(d['h1_exact']) for d in files}
+assert all(h1x[d['h1']] == float.fromhex(d['h1_exact']) for d in files)
 for d in files:
     key = (d['dataset'], d['g0'], d['alpha'])                                   # the centre g0 is part of the key
     if d.get('lp_infeasible') and not d['certs']: infeas.setdefault(key, []).append((d['h1'], d['lp_infeasible']))
@@ -37,7 +38,7 @@ for key, lev in sorted(groups.items(), key=lambda t: (t[0][0] != 'E2', t[0])):
     cov = {h1: c for h1, c in cov.items() if c}
     if not cov: continue
     # strict deepening: h with some level h1 > h whose certified range contains h; pieces [lo, min(hi, h1)) per level
-    pieces = sorted([(lo, min(hi, h1)) for h1, c in cov.items() for lo, hi in c if min(hi, h1) > lo])
+    pieces = sorted([(lo, min(hi, h1x[h1])) for h1, c in cov.items() for lo, hi in c if min(hi, h1x[h1]) > lo])   # exact levels (>= decimals)
     S = []
     for lo, end in pieces:
         if S and lo <= S[-1][1]: S[-1][1] = max(S[-1][1], end)
@@ -50,12 +51,12 @@ with open(OUT + 'tab_strip.tex', 'w') as fh:
     g0s = sorted({d['g0'] for d in files}); Nb = {d['g0']: (d['Nbar'], d['q_far']) for d in files}
     caps = [r['cap_far'] for _, r in rows if r['excluded']]
     fh.write(r"\paragraph{Algorithm.} Theorem~\ref{thm:main}\ref{it:d} is implemented with $U_1=12$, $U=30$. By Lemma~\ref{lem:maxp} and the symmetry $D_a(-u,h')=D_a(u,h')$ the condition \eqref{eq:strip} is imposed and verified on the half top edge $\{h'=h_1,\ 0\le u\le U_1\}$ and the side $\{u=U_1,\ 0\le h'\le h_1\}$ only: the linear programme of Section~\ref{sec:lp} receives the additional constraints $D_a(u_i,h_i)+r\Lip\le0$ at the nodes of the top edge (step $0.002$) and of the side (step $0.001$), with the local Lipschitz constants of Lemma~\ref{lem:lipD} and $r=1.5\times10^{-3}$. The ring $12\le|u|\le30$ is handled by counting: by \eqref{eq:Z}, $N(b)-N(a)\le(b-a)\log(b/2\pi)/2\pi+\bar E(a)+\bar E(b)$ gives at most "
-             + ', '.join(f"$\\bar N={Nb[g][0]:.1f}$ zeros in the ring at {('$10^{21}$' if g > 1e20 else f'$\\gamma_0={g:.6f}$')} ($q={int(Nb[g][1])}$ pairs)" for g in g0s)
+             + ', '.join(f"$\\bar N={Nb[g][0]:.1f}$ zeros in the ring at {('$10^{21}$' if g > 1e20 else f'$\\gamma_0\\approx{g:.6f}$')} ($q={int(Nb[g][1])}$ pairs)" for g in g0s)
              + r", each pair contributing at most $2\sum_j|a_j|\min(\bar D_2^2/U_1^4,\bar D_3^2/U_1^6)$; this is $\mathrm{Cap}_a$, at most " + sci_up(max(caps)) + r" in every row. (A sharper capacity, $q\max\{0,\sup_{\rm ring}D_a\}$, keeps the cancellation between kernels and is again a boundary maximum by Lemma~\ref{lem:maxp}; with $\mathrm{Cap}_a$ four orders below the slacks it would not change a verdict and is not used.) The pair-null and quadrupole kernels are essential here: a pure negative certificate has $D_a=-2\sum m_jK_{v_j}$, and the even kernels alone cannot keep this $\le0$ off the line." "\n\n")
     fh.write(r"\paragraph{Certified output.} Each certificate is re-derived by the verifier: the boundary condition on cells with exact dyadic endpoints (initial width $2^{-10}$, bisected down to $2^{-17}$ where needed), each cell inequality including the rounding bound of Section~\ref{sec:fp}, the table reporting the largest certified cell value, which must be $\le0$; the capacity; and the target inequality. For a fixed certified $a$ the hypotheses \eqref{eq:dom}, \eqref{eq:strip} and the capacity do not involve $h_0$, so the conclusion holds for every depth $h$ at the centre with $D_a(0,h)+\ve_D(h)+\mathrm{Cap}_a<\widetilde\Marg_a$; this set is certified on cells $[i2^{-10},(i+1)2^{-10}]$ of $[0,\tfrac12]$ (bisected down to $2^{-17}$) with the Lipschitz bound $|\partial_hD_a|\le4\sum_j|a_j|\bar T_{1,j}\bar N_{1,j}$ (suprema over $|c|\le H$, $H$ the upper end of the dyadic block of width $2^{-6}$ containing the cell), adjacent certified cells being joined only where they share an endpoint; the maximal certified interval containing $h_0$, rounded inward, is the last column of Table~\ref{tab:strip}." "\n\n")
     fh.write(r"\paragraph{Scope.} ")
     for key, cov, H, S in facts:
-        ds, g0, al = key; where = '$10^{21}$' if g0 > 1e20 else f'$\\gamma_0={g0:.6f}$'
+        ds, g0, al = key; where = '$10^{21}$' if g0 > 1e20 else f'$\\gamma_0\\approx{g0:.6f}$'
         parts = []
         for h1, c in cov:
             hs = lambda hi: ('<\\tfrac12' if hi >= 0.5 else '\\le' + dn(hi))
@@ -69,7 +70,7 @@ with open(OUT + 'tab_strip.tex', 'w') as fh:
         inf_ = infeas.get(key)
         if inf_: fh.write("For " + ', '.join(f"$h_1={h:g}$" for h, _ in sorted(inf_)) + f" the linear programme found no admissible combination for the targets tried ($y_0\\in\\{{{','.join(sorted({f'{y:g}' for _, ys in inf_ for y in ys}, key=float))}\\}}$, with the present dictionary and parameters). ")
         fh.write("These are statements at one centre; they do not provide the uniformity in the centre discussed in Section~\\ref{sec:disc}.\n\n")
-    gtxt = '; '.join(('$10^{21}$' if g > 1e20 else f'$\\gamma_0={g:.6f}$') for g in g0s)
+    gtxt = '; '.join(('$10^{21}$' if g > 1e20 else f'$\\gamma_0\\approx{g:.6f}$') for g in g0s)
     fh.write(r"\begin{table}[ht]\centering\footnotesize\setlength\tabcolsep{3.5pt}\caption{Sub-strip certificates (Theorem~\ref{thm:main}\ref{it:d}), centres " + gtxt + r": a pair at $(\gamma_0,h_0)$ forces another off-line pair of depth $>h_1$ within $|\gamma-\gamma_0|\le30$; no hypothesis on the other zeros. Slack $=\widetilde\Marg_a-D_a(0,h_0)-\mathrm{Cap}_a$ ($D_a$ including $\ve_D$, rounded down); $q$ is the pair bound of the ring; worst cell: upper bound for the largest certified boundary cell value; the last column is the certified range of depths $h$ at the centre for which the same $a$ gives $D_a(0,h)+\ve_D(h)+\mathrm{Cap}_a<\widetilde\Marg_a$, rounded inward. All rows from the LP-independent verifier.}\label{tab:strip}" "\n")
     fh.write(r"\begin{tabular}{@{}llrrrrrrrrrl@{}}\toprule height & $\alpha$ & $h_1$ & $y_0$ & $h_0$ & slack & $q$ & $\mathrm{Cap}_a$ & worst cell & $\#a_j\ne0$ & verdict & $h$-range \\ \midrule" "\n")
     for d, r in rows:

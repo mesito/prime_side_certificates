@@ -12,9 +12,10 @@ All relative errors are with respect to the exact result of the operation on the
 dw_add has a relative error bound even under cancellation (the "sloppy" addition used in earlier versions has none).
 
 Algorithm: log n = log n_k + log(1 + x),  x = (n - n_k)/n_k,  0 <= x <= r = 5e-4 (blocks [n_k, n_k(1+r)]);
-theta_k = g0 log n_k mod 2pi from a 50-digit evaluation (local mpmath context), stored as a double word;
+theta_k = g0 log n_k mod 2pi from an enclosure in mpmath interval arithmetic (50 digits), stored as a double word;
 log(1+x) by its Taylor polynomial of degree 12 (remainder < x^13/13 < 1e-43) in Horner form;  psi = g0 log(1+x);
-phase = (theta_k + psi) reduced modulo 2pi with 2pi stored as three doubles and the multiples formed by exact products.
+phase = (theta_k + psi) reduced modulo 2pi in two steps (see reduce_2pi), with 2pi stored as three doubles and the multiples
+formed by exact products.
 The error bound eps_phase(g0) of wdcert.py is derived in Section 8.1 of the paper from the bounds above."""
 import numpy as np
 import mpmath as mp
@@ -56,17 +57,52 @@ def log1p_dw(xh, xl):
         ph, pl = dw_add(np.full_like(xh, INV[k][0]), np.full_like(xh, INV[k][1]), -qh, -ql)   # 1/k - x p
     return dw_mul(xh, xl, ph, pl)
 
+RANGE_TOL = 2.0**-30
+
 def reduce_2pi(ah, al):
-    """(ah + al) mod 2pi as a double in [0, 2pi) (up to the final rounding); |ah| < 2^79."""
+    """(ah + al) mod 2pi as a double in [0, 2pi]; ah >= 0, ah < 2^79.
+    Step 1: k = floor(fl(ah/TP_hi)) is an integer double, but fl(ah/TP_hi) carries a relative error u, so for
+    ah > 2^53 the remainder a - k 2pi is only known to lie within about (u ah/2pi + 1) 2pi of [0, 2pi) (at 10^21:
+    |remainder| < 70).  Step 2: k2 = floor(fl(rh/TP_hi)) is a small integer (|k2| <= 2^7), exact, and a - (k+k2) 2pi
+    is formed again in double-word arithmetic; its high part is now within RANGE_TOL of [0, TP_hi] (asserted).
+    Both steps subtract exact Dekker products of an integer double and the three doubles of 2pi."""
     k = np.floor(ah/TP_hi)
-    kh = np.floor(k/67108864.0)*67108864.0; kl = k - kh                   # exact split, |kl| < 2^26 + 1
+    kh = np.floor(k/67108864.0)*67108864.0; kl = k - kh                   # exact split, 0 <= kl < 2^26
     rh, rl = ah, al
     for kk in (kh, kl):
         for tp in (TP_hi, TP_lo, TP_lo2):
             p, e = two_prod(kk, tp); rh, rl = dw_add(rh, rl, -p, -e)
+    k2 = np.floor(rh/TP_hi)                                               # second reduction (k2 = 0 leaves (rh, rl) unchanged)
+    assert np.all(np.abs(k2) <= 128), 'reduction: first quotient off by more than 128'
+    for tp in (TP_hi, TP_lo, TP_lo2):
+        p, e = two_prod(k2, tp); rh, rl = dw_add(rh, rl, -p, -e)
+    assert np.all((rh >= -RANGE_TOL) & (rh <= TP_hi + RANGE_TOL)), 'reduced phase outside [-tol, 2pi + tol]'
     r = rh + rl
     r = np.where(r < 0, r + TP_hi, r); r = np.where(r >= TP_hi, r - TP_hi, r)
     return r
+
+ANCHOR_RAD = 1e-26
+
+def anchor(n0, g0):
+    """theta = g0 log n0 mod 2pi as a double word, from an enclosure in mpmath interval arithmetic (mpmath.iv, 50 digits):
+    x = [g0] * log([n0]) is an interval containing g0 log n0, k = floor(mid(x)/2pi) an exact integer, and
+    th = x - k * 2 [pi] an interval containing g0 log n0 - 2 pi k.  The double word (t0h, t0l) of its midpoint is within
+    rad(th) + 2pi u^2 (1.01) of every point of th; rad(th) < ANCHOR_RAD is asserted.  The iv precision is set locally."""
+    iv = mp.iv; old = iv.dps
+    try:
+        iv.dps = 50
+        x = iv.mpf(g0)*iv.log(iv.mpf(int(n0)))
+        with mp.workdps(60):
+            xa = mp.mp.make_mpf(x._mpi_[0]); xb = mp.mp.make_mpf(x._mpi_[1]); k = int(mp.floor((xa + xb)/2/(2*mp.pi)))
+        th = x - k*2*iv.pi
+        ta, tb = th._mpi_
+    finally:
+        iv.dps = old
+    with mp.workdps(60):
+        a = mp.mp.make_mpf(ta); b = mp.mp.make_mpf(tb); mid = (a + b)/2; rad = (b - a)/2
+        assert rad < ANCHOR_RAD and a > -1 and b < 8, 'anchor enclosure too wide or out of range'
+        t0h = float(mid); t0l = float(mid - mp.mpf(t0h))
+    return t0h, t0l
 
 def cos_phase(n, g0, r=5e-4):
     """n: float64 array of exact integers (< 2^53), sorted ascending; g0: exact double. Returns cos(g0 log n)."""
@@ -75,9 +111,7 @@ def cos_phase(n, g0, r=5e-4):
     while i < N:
         n0 = n[i]; j = int(np.searchsorted(n, n0*(1 + r), side='right'))
         seg = n[i:j]
-        with mp.workdps(50):
-            th = mp.fmod(mp.mpf(g0)*mp.log(mp.mpf(int(n0))), 2*mp.pi)
-            t0h = float(th); t0l = float(th - mp.mpf(t0h))
+        t0h, t0l = anchor(n0, g0)
         xh, xl = dw_div_fp(seg - n0, np.zeros_like(seg), n0)            # (n - n0)/n0, numerator exact
         lh, ll = log1p_dw(xh, xl)
         ph, pl = dw_mul_fp(lh, ll, g0)                                    # psi = g0 log(1+x)
@@ -87,8 +121,18 @@ def cos_phase(n, g0, r=5e-4):
     return out
 
 if __name__ == '__main__':
+    # python3 -P ddphase.py [n]: (1) two-step reduction on large arguments (range and circular error against 60 digits),
+    # (2) cos(g0 log n) against 60-digit values at the three heights of the paper (empirical; the bound is eps_phase)
     import time, sys
     rng = np.random.default_rng(1); worst = {}
+    a = np.sort(rng.uniform(0, 5.2e17, 200000)); r = reduce_2pi(a, np.zeros_like(a))
+    assert r.min() >= 0 and r.max() < 2*np.pi
+    with mp.workdps(60):
+        ce = 0.0
+        for x, y in zip(list(a[::1000]) + [5e17, 4.9e17, 4e17, 3e17], list(r[::1000]) + list(reduce_2pi(np.array([5e17, 4.9e17, 4e17, 3e17]), np.zeros(4)))):
+            d = abs(mp.mpf(y) - mp.fmod(mp.mpf(x), 2*mp.pi)); ce = max(ce, float(min(d, 2*mp.pi - d)))
+    print('reduction: range [%.3g, %.6f], max circular error %.3g (= %.3f u 2pi)' % (r.min(), r.max(), ce, ce/(2**-53*2*np.pi)))
+    assert ce < 6*np.pi*2**-53
     for g0 in (8436261499.928301, 3.000175e12, 1e21):
         n = np.unique(np.concatenate([rng.integers(2, 13_000_000_000, int(sys.argv[1]) if len(sys.argv) > 1 else 3000), [2, 3, 5, 7, 11, 12_615_662_609]])).astype(float)
         t0 = time.time(); c = cos_phase(n, g0); dt = time.time() - t0

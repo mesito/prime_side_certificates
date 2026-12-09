@@ -1,4 +1,4 @@
-# Prime-side certificates against off-line zeros — companion code and results (v8)
+# Prime-side certificates against off-line zeros — companion code and results (v9)
 
 Companion repository of *Prime-side certificates against off-line zeros of the Riemann zeta function:
 sign-structured test functions in the Weil explicit formula* (M. Ismail, Technical University of Sofia, December 2026).
@@ -23,23 +23,30 @@ implementation of the formulas.
 All cells have exact dyadic endpoints (they tile the intervals without gaps; no merging tolerance). All printed endpoints
 of certified sets are rounded inward, slacks and margins down.
 
-The analytic theorem is unconditional. The numerical certificates are proofs under hypothesis (F) of Section 8.5
-(relative error of the libm functions ≤ 2 ulp, componentwise for complex exp/sinh, complex division ≤ 8u), which
-`test_libm.py` tests empirically but does not prove; no interval arithmetic is used.
+The analytic theorem is unconditional. The numerical certificates are proofs under hypothesis (F) of Section 8.5:
+(i) the libm functions have relative error ≤ η = 4u = 2⁻⁵¹ (componentwise for complex exp/sinh, complex division ≤ 8u),
+tested empirically by `test_libm.py` but not proved; (ii) mpmath's interval routines (`mpmath.iv`, used only for the
+phase anchors) return enclosures; (iii) mpmath's digamma at 30 digits has relative error ≤ 10⁻²⁵ (checked against
+60 digits at every use).
+
+Every parameter of a certificate (centre, cutoff, target, kernel parameters, weights, h₁) is the binary64 number stored
+in hexadecimal in the certificate file; decimals in the paper are rounded. The level h₁ of a sub-strip certificate is
+stored (`h1_exact`) and verified as the smallest double ≥ the decimal level (`h1`), so that "depth > h₁" holds for the
+decimal value.
 
 ## Scripts
 
 | script | purpose |
 |---|---|
 | `wdcert.py` | kernels v = (a cosh h t + b sinh h t) cos²(πt/L) defined by their stored doubles; closed forms of v̂, K, k, g_v; floating-point model and certified rounding bounds `vhat_err`, `K_err`, `autocorr_err`; L¹ constants with proved quadrature/rounding errors; certified suprema over \|c\| ≤ H with the Leibniz Lipschitz-in-c majorant (Lemma 5.2); prime side with certified error (Section 8.1); archimedean and pole terms; tail bound (Lemma 4.1) |
-| `ddphase.py` | cos(γ₀ log n) in double-word arithmetic (Joldes–Muller–Popescu 2017 algorithms with proved error bounds), local 50-digit anchors; bound `wdcert.eps_phase` |
+| `ddphase.py` | cos(γ₀ log n) in double-word arithmetic (Joldes–Muller–Popescu 2017 algorithms with proved error bounds); anchors from 50-digit interval enclosures (`mpmath.iv`); reduction mod 2π in two steps with the range of the remainder asserted; bound `wdcert.eps_phase`; `python3 -P ddphase.py 20000` tests the reduction and the phases against 60 digits |
 | `cells.py` | cell verifications with exact dyadic endpoints: on-line domination, boundary of the sub-strip (Lemma 5.3), depth coverage, D_a with rounding bound |
 | `certify2.py` | dictionary of 116 kernels, linear programme, `Centre` |
 | `run4.py` | grid certificates (Tables 2–4) |
 | `strip_cert.py` | sub-strip certificates, Theorem 1.1(d): `python3 -P strip_cert.py <ds> <alpha> <idx> <h1,...> <y0,...:y0,...>` |
 | `stream_1e21.py` | binned prime measure at γ₀ = 10²¹ (writes `results/measure_1e21_a0.5.*` with its SHA-256) |
 | `export_certs.py` | writes the self-contained certificate files `certificates/*.json` from `results/` |
-| `verify_cert.py` | LP-independent verifier: `python3 -P verify_cert.py [--rebuild-measure [--save-measure]] certificates/<file> ...` → `verified/` |
+| `verify_cert.py` | LP-independent verifier: `python3 -P verify_cert.py [--rebuild-measure [--save-measure]] certificates/<file> ...` → `verified/`; checks the admissibility of the input (finite parameters, L_v ≤ L, U ≤ γ₀/2, 0 < h₀ ≤ ½, 0 < U₁ < U, 0 < h₁ ≤ ½), rounds the margin down and D_a (+ Cap_a) up, rejects non-finite values, matches grid targets by a canonical key |
 | `dh_function.py`, `dh_control.py` | Davenport–Heilbronn function and negative control (Section 11) → `results/results_dh.json` |
 | `validate_E2.py` | explicit-formula identity against the LMFDB zeros (Section 9) → `results/validate_E2.json` |
 | `test_closed_forms.py` | closed forms vs quadrature, decay/Lipschitz bounds, dictionary structure (assertions) |
@@ -53,7 +60,8 @@ The analytic theorem is unconditional. The numerical certificates are proofs und
   the centres and (E2) to validate the identity; the certificates use no zero.
 * `results/measure_1e21_a0.5.npy` — binned prime measure M_b = Σ_n Λ(n) n^{-1/2} cos(10²¹ log n) ω_b(log n) over all prime
   powers n ≤ N = 12 615 662 610 (π(N) = 568 055 755 primes), on the grid b·2·10⁻⁵, **1 162 913 bins**;
-  `results/measure_1e21_a0.5.json` its metadata (N, number of primes, Σ_w, number of accumulation chunks, SHA-256 of the array).
+  `results/measure_1e21_a0.5.json` its metadata (N, number of primes, the computed Σ_w and the length of the longest
+  summation path, from which the verifier forms a proved upper bound of Σ_w, number of accumulation chunks, SHA-256 of the array).
 
 ## Results
 
@@ -65,9 +73,25 @@ The analytic theorem is unconditional. The numerical certificates are proofs und
 
 ## Reproducing the paper
 
-    python3 -P test_libm.py && python3 -P test_closed_forms.py
+    sha256sum -c MANIFEST.sha256          # integrity of every file of the release
+    python3 -P test_libm.py && python3 -P test_closed_forms.py && python3 -P ddphase.py 20000
     python3 -P verify_cert.py --rebuild-measure certificates/*.json
     python3 -P dh_control.py; python3 -P validate_E2.py
     python3 -P plot_union.py; python3 -P gen_tables.py; python3 -P gen_strip.py; python3 -P gen_dh.py
 
-The results of the paper (v8) correspond to the release tagged `v8`; the SHA-256 of the binned measure at 10²¹ is recorded in `results/measure_1e21_a0.5.json` and checked by the verifier.
+The results of the paper (v9) correspond to the release tagged `v9`. `MANIFEST.sha256` lists the SHA-256 of every file
+of the release; the SHA-256 of `MANIFEST.sha256` itself is printed in Section 13 of the paper. The SHA-256 of the binned
+measure at 10²¹ is recorded in `results/measure_1e21_a0.5.json` and checked by the verifier.
+
+## Changes from v8
+
+* `verify_cert.py`: grid targets matched by a canonical key (v8 compared 0.5 with 0.49999999999999994 and marked
+  certified grid values as not certified in the scan summary, hence in Table 1 and in the notes of Table 2; the
+  certificates themselves were unaffected); input validation; downward rounding of the margin, upward rounding of
+  D_a + ε_D (+ Cap_a); non-finite values rejected; exact radius of the region cells.
+* `ddphase.py`: second reduction step (v8 could return remainders outside [0, 2π) for arguments above 2⁵³·2π, e.g. 18.12
+  for 5·10¹⁷: correct cosine, but outside the range assumed by the error bound); interval anchors.
+* `wdcert.py`: Σ_w (and its partial sums) replaced by proved upper bounds of the computed sums; allowance for the two final
+  additions of W; 60-digit check of the archimedean constant.
+* `export_certs.py`: h₁ stored as the smallest double ≥ the decimal level (0.15 and 0.175 had nearest doubles below).
+* The 10²¹ measure was rebuilt from the primes with the new phase code and re-saved; all 264 certificates re-verified.

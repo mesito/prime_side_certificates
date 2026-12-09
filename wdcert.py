@@ -45,6 +45,7 @@ U_RND = 2.0**-53
 ETA = 4*U_RND
 ETA_C = 2*ETA + 2*U_RND
 DIV_C = 8*U_RND
+PSI_REL = 1e-25     # (F)(iii): relative error of mpmath's digamma at 30 digits (checked against 60 digits at every use)
 def gam(n): return n*U_RND/(1 - n*U_RND)
 def up(x, n=8): return x*(1 + gam(n))          # rounding-safe upper bound of a positive computed expression of <= n operations
 
@@ -336,11 +337,21 @@ def sieve_prime_powers(N):
     o = np.argsort(n); return n[o].astype(float), Lam[o]
 
 def eps_phase(g0, r=5e-4):
-    """bound for |theta~ - theta| of ddphase.cos_phase (Section 8.1): the double-word evaluation of g0 log(1+x) has relative
-    error <= 16.3 u^2 (division 3.5u^2, Horner 4.11u^2, last product 7u^2, product by g0 1.51u^2), the addition of the anchor
-    3.01u^2 of (g0 r + 2pi), the six additions of the reduction 6 * 3.01u^2 * 2^27 * 2pi, the anchor 2pi u^2 + 1e-48 g0 log n,
-    the final rounding to a double and the range adjustment 6 pi u.  We use 1.01 (6 pi u + 24 u^2 g0 r) + 1e-20."""
+    """bound for the circular distance d_2pi(theta~, theta) of ddphase.cos_phase (Section 8.1): anchor (interval enclosure)
+    1.01*2pi u^2 + 1e-26; g0 log(1+x) in double words with relative error <= 16.3 u^2 (division 3.5u^2, Horner 4.11u^2,
+    last product 7u^2, product by g0 1.51u^2); addition of the anchor 3.01u^2 (g0 r + 2pi); first reduction step: six
+    double-word additions with results <= 2^27 2pi, <= 6*3.01u^2*2^27*2pi < 2e-22, and k |T - 2pi| < 1e-29; second step:
+    three additions with results <= 2^8 2pi, < 2e-27; the high part is then in [-2^-30, 2pi + 2^-30] (asserted in the
+    code), so the final rounding and the shift by TP_hi add <= u(2pi + 2^-30) + u 2pi + |2pi - TP_hi| < 6 pi u.
+    Hence 1.01 (6 pi u + 24 u^2 g0 r) + 1e-20."""
     return 1.01*(6*np.pi*U_RND + 24*U_RND**2*g0*r) + 1e-20
+
+EPS_W = 1.01*(ETA + 2*U_RND)          # relative error of w~_n = fl(fl(log p)/fl(sqrt n)) under (F)
+def sum_upper(S_computed, m):
+    """upper bound for sum_n w_n (exact weights) from a computed sum of m positive computed terms w~_n in ANY order of
+    additions: |S~ - sum w~| <= gam(m-1) sum w~ and w~ = w(1 + d), |d| <= EPS_W, so
+    max(sum w, sum w~) <= S~/((1 - gam(m-1))(1 - EPS_W)^2)  (rounded up)"""
+    return up(S_computed/((1 - gam(max(int(m) - 1, 1)))*(1 - EPS_W)**2), 4)
 
 class PrimeSide:
     """holds Lambda(n)/sqrt(n) and log n for n <= e^L (or a pre-binned measure); evaluates W_prime(v, g0).
@@ -352,12 +363,15 @@ class PrimeSide:
         self.L = L; self.dx = dx; self.nb = int(np.ceil(L/dx)) + 2
         self.wsum = None; self._meas = {}; self.chunk = chunk; self.A = None; self.nchunks = 1; self.xmax = L
         if n is not None:
-            self.n = np.asarray(n, dtype=float); self.logn = np.log(self.n); self.w = Lam/np.sqrt(self.n); self.wsum = float(np.sum(np.abs(self.w)))
+            self.n = np.asarray(n, dtype=float); self.logn = np.log(self.n); self.w = Lam/np.sqrt(self.n); self.wsum = sum_upper(float(np.sum(np.abs(self.w))), len(self.n))
             self.nchunks = int(np.ceil(len(self.n)/chunk)) + 1
             self.A = np.zeros(self.nb)                       # binned |w| (no phase): gives the effective weight sums per support
             for i0 in range(0, len(self.logn), chunk):
                 x = self.logn[i0:i0+chunk]; m = x < self.L; self.accumulate(self.A, x[m], np.abs(self.w[i0:i0+chunk][m]))
             self.Acum = np.cumsum(self.A)
+            # every computed term w~ fl(1-f), w~ f passes through <= len(n) + nb + nchunks + 2 roundings (products, bincount,
+            # chunk additions, cumsum), so Acum[b] >= (1 - gam(m_path)) (1 - u)^2 sum of the w~ concerned
+            self.mpath = len(self.n) + self.nb + self.nchunks + 4
     def bin_measure(self, g0):
         M = np.zeros(self.nb); chunk = self.chunk
         for i in range(0, len(self.logn), chunk):
@@ -373,12 +387,15 @@ class PrimeSide:
             if len(self._meas) > 4: self._meas.clear()
             self._meas[g0] = self.bin_measure(g0)
         return self._meas[g0]
-    def set_measure(self, g0, M, wsum, nchunks=1, xmax=None):
-        self._meas[g0] = M; self.wsum = wsum; self.nchunks = nchunks; self.xmax = xmax if xmax is not None else self.L
+    def set_measure(self, g0, M, wsum, nchunks=1, xmax=None, mpath=None):
+        """pre-binned measure; wsum is the COMPUTED sum of the weights, mpath the largest number of additions on the path of
+        one term in that sum (stream_1e21: segment length + number of segments + 2); the stored bound is an upper bound"""
+        self._meas[g0] = M; self.wsum = sum_upper(wsum, mpath) if mpath else wsum; self.nchunks = nchunks; self.xmax = xmax if xmax is not None else self.L
     def wsum_eff(self, Lv):
         """sum of |w_n| over the n whose hat weights touch a node x_b < Lv (only these see a nonzero g_v^{lin})"""
         if self.A is None: return self.wsum
-        b = min(int(np.ceil(Lv/self.dx)) + 2, self.nb - 1); return up(float(self.Acum[b]), 4)
+        b = min(int(np.ceil(Lv/self.dx)) + 2, self.nb - 1)
+        return min(self.wsum, up(float(self.Acum[b])/((1 - gam(self.mpath))*(1 - U_RND)**2*(1 - EPS_W)**2), 4))
     def W_prime(self, v, g0):
         M = self.measure(g0); dx = self.dx
         xg = np.arange(self.nb)*dx; m = xg < v.L
@@ -401,11 +418,14 @@ def W_arch(v, g0, kind='zeta'):
        Re psi(3/4+ir/2) + log(5/pi) (DH).  Exact value Psi(g0)||v||_2^2 plus an error bounded through
        |Psi'| <= 3/|r| on |u| <= g0/2 and |Psi'| <= 10 elsewhere (Lemma 8.1), plus the floating-point errors."""
     import mpmath as _mp
-    with _mp.workdps(30):                                   # local precision context (no global side effect)
-        if kind == 'zeta': Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi))
-        else:              Psi = float(_mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi))
+    def _Psi(dps):
+        with _mp.workdps(dps):                              # local precision context (no global side effect)
+            if kind == 'zeta': return _mp.re(_mp.digamma(_mp.mpc(0.25, 0.5*g0))) - _mp.log(_mp.pi)
+            return _mp.re(_mp.digamma(_mp.mpc(0.75, 0.5*g0))) + _mp.log(5/_mp.pi)
+    P30, P60 = _Psi(30), _Psi(60); Psi = float(P30)
+    with _mp.workdps(60): assert abs(P30 - P60) <= PSI_REL*abs(P60), 'mpmath digamma: 30 and 60 digits disagree'   # (F)(iii) consistency check
     n2c = v.norm2(); n2 = v.norm2_up(); d2 = v.dnorm2_up()
-    err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + abs(Psi)*float(v.autocorr_err(np.array([0.0]))[0]) + 3*U_RND*abs(Psi)*n2
+    err = (6.0/g0)*np.sqrt(n2*d2) + 20*v.D2(0.0)**2/(np.pi*g0**2) + abs(Psi)*float(v.autocorr_err(np.array([0.0]))[0]) + (3*U_RND + PSI_REL)*abs(Psi)*n2
     return Psi*n2c, up(err, 12)
 
 def W_poles(v, g0):
@@ -416,7 +436,8 @@ def W_poles(v, g0):
 def W_total(v, g0, ps, kind='zeta'):
     wp, wpe = ps.W_prime(v, g0); wa, wae = W_arch(v, g0, kind=kind)
     wpol, wpole = W_poles(v, g0) if kind == 'zeta' else (0.0, 0.0)
-    return wp + wa + wpol, up(wpe + wae + wpole, 4), dict(prime=wp, arch=wa, poles=wpol, err_prime=wpe, err_arch=wae, err_poles=wpole)
+    e_sum = gam(2)*(abs(wp) + abs(wa) + abs(wpol))                       # the two final additions
+    return wp + wa + wpol, up(wpe + wae + wpole + e_sum, 4), dict(prime=wp, arch=wa, poles=wpol, err_prime=wpe, err_arch=wae, err_poles=wpole, err_sum=e_sum)
 
 # ----------------------------------------------------------------------------------------------
 # zero side (validation only)

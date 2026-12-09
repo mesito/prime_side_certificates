@@ -13,11 +13,35 @@ implementation of the formulas.  Output: verified/verified_<name>.json (the only
 
 python3 -P verify_cert.py [--rebuild-measure] certificates/<file> ..."""
 import sys, os, json, time, hashlib
+from fractions import Fraction
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 from wdcert import TestFn, PrimeSide, sieve_prime_powers, W_total, tail_bound, E_max, gam, up
 from cells import OnlineConsts, verify_online, StripConsts, verify_strip_boundary, depth_coverage, D_eval, kerr_uniform, dyadic_cells, _mid_rad
 F = float.fromhex
+def gkey(y):
+    """canonical key of a grid target: the same grid value can be stored as 0.5 and as 0.49999999999999994 (different
+    computations of the same decimal grid); keys are used only to match records, never in a certified inequality"""
+    return round(float(y), 9)
+
+def validate_file(d):
+    """admissibility of the input before anything is computed: finite parameters, kernel supports inside the prime cutoff
+    (L_v <= L), the window inside the range of Lemma 8.1 and of the tail bound (U <= g0/2, g0 >= 4), targets with
+    0 < h0 <= 1/2 and, for sub-strip files, 0 < U1 < U and 0 < h1 <= 1/2 with h1 >= the stated decimal level"""
+    g0, L, U = F(d['g0']), F(d['L']), float(d['U'])
+    assert all(np.isfinite([g0, L, U])) and g0 >= 4 and L > 0 and 0 < U <= g0/2, 'centre / cutoff / window not admissible'
+    for c in d['certificates']:
+        h0, u0 = F(c['h0']), F(c['u0'])
+        assert np.isfinite(h0) and np.isfinite(u0) and 0 < h0 <= 0.5 and abs(u0) <= U, f"target not admissible: {c['y0']}"
+        assert len(c['kernels']) > 0, 'empty certificate'
+        for k in c['kernels']:
+            a, b, hv, Lv = [F(x) for x in k['params']]; w = F(k['weight'])
+            assert all(np.isfinite([a, b, hv, Lv, w])) and w != 0, 'non-finite kernel parameter or weight'
+            assert 0 < Lv <= L, 'kernel support exceeds the prime cutoff'
+    if d['kind'] == 'strip':
+        U1, h1 = float(d['U1']), F(d['h1_exact'])
+        assert 0 < U1 < U and 0 < h1 <= 0.5, 'strip parameters not admissible'
+        assert Fraction(h1) >= Fraction(repr(d['h1'])), 'h1 below the stated decimal level'
 os.makedirs(os.path.join(HERE, 'verified'), exist_ok=True)
 REBUILD = '--rebuild-measure' in sys.argv
 
@@ -41,7 +65,9 @@ def prime_side(ds, L):
             M, meta = M2, meta2
             if '--save-measure' in sys.argv:                     # replace the stored measure by the rebuilt one
                 np.save(fnm, M); json.dump(meta, open(fjs, 'w'), indent=1); info['saved'] = True
-        ps = PrimeSide(L, dx=2e-5); ps.set_measure(1e21, M, meta['wsum'], nchunks=meta['nchunks'], xmax=meta['L'])
+        mpath = meta.get('sum_path_max', meta.get('seg', 1 << 26) + meta['nchunks'] + 2)
+        ps = PrimeSide(L, dx=2e-5); ps.set_measure(1e21, M, meta['wsum'], nchunks=meta['nchunks'], xmax=meta['L'], mpath=mpath)
+        info.update(wsum_computed=meta['wsum'], wsum_upper=ps.wsum, sum_path_max=mpath)
     else:
         n, Lam = sieve_prime_powers(np.exp(L)); ps = PrimeSide(L, n, Lam); info = dict(n_prime_powers=int(len(n)))
     _ps.clear(); _ps[key] = (ps, info)
@@ -67,7 +93,9 @@ def load(kern, cert):
 
 def marg(kern, cert, a):
     WET = np.array([kern.data(k['params']) for k in cert['kernels']]); W, E, T = WET[:, 0], WET[:, 1], WET[:, 2]
-    return float(a @ W - np.abs(a) @ (T + E)) - gam(2*len(a) + 4)*float(np.abs(a) @ (np.abs(W) + T + E)), float(np.abs(a) @ T), float(np.abs(a) @ E)
+    corr = up(gam(2*len(a) + 6)*float(np.abs(a) @ (np.abs(W) + T + E)), 4)   # two dot products, one subtraction (Section 8.5)
+    Mg = float(np.nextafter(float(a @ W - np.abs(a) @ (T + E)) - corr, -np.inf))   # the last subtraction rounded downward
+    return Mg, float(np.abs(a) @ T), float(np.abs(a) @ E)
 
 def kernel_out(kern, cert, a):
     out = []
@@ -80,8 +108,8 @@ def check_isolated(kern, cert, U):
     s, info = verify_online(fam, a, U, OnlineConsts(fam))
     if not np.isfinite(s): return dict(y0=cert['y0'], h0=h0, excluded=False, reason='on-line domination not certifiable')
     if s > 1: a = np.where(a < 0, a*s*(1 + 1e-12), a)
-    Dc, Ec = D_eval(fam, a, np.array([u0]), np.array([h0])); D = float(Dc[0] + Ec[0]); Mg, tails, errs = marg(kern, cert, a)
-    return dict(y0=cert['y0'], u0=u0, h0=h0, excluded=bool(D < Mg), s=s, online_cells=info['cells'], D=D, eps_D=float(Ec[0]), Marg=Mg, tails=tails, errs=errs,
+    Dc, Ec = D_eval(fam, a, np.array([u0]), np.array([h0])); D = float(np.nextafter(Dc[0] + Ec[0], np.inf)); Mg, tails, errs = marg(kern, cert, a)
+    return dict(y0=cert['y0'], u0=u0, h0=h0, excluded=bool(np.isfinite(D) and np.isfinite(Mg) and D < Mg), s=s, online_cells=info['cells'], D=D, eps_D=float(Ec[0]), Marg=Mg, tails=tails, errs=errs,
                 slack=Mg - D, n_active=len(a), n_pos=int((a > 0).sum()), sum_abs_a=float(np.abs(a).sum()), kernels=kernel_out(kern, cert, a)), (fam, a, Mg)
 
 def region(used, Lc, k=10):
@@ -89,7 +117,9 @@ def region(used, Lc, k=10):
     D_a(centre) + Lip * rad + uniform rounding bound < Marg_a  (D_a even in u, so this covers |u| <= 1)"""
     ul, uh = dyadic_cells(0.0, 1.0, k); hl, hh = dyadic_cells(0.0, 0.5, k)
     um = 0.5*(ul + uh); hm = 0.5*(hl + hh)
-    rad = np.nextafter(np.hypot(0.5*(uh[0] - ul[0]), 0.5*(hh[0] - hl[0])), np.inf)
+    du, dh = 0.5*(uh[0] - ul[0]), 0.5*(hh[0] - hl[0])                    # dyadic half-widths: du^2 + dh^2 is exact
+    assert du*du + dh*dh - du*du == dh*dh and np.all(uh - ul == uh[0] - ul[0]) and np.all(hh - hl == hh[0] - hl[0])
+    rad = np.nextafter(np.sqrt(du*du + dh*dh), np.inf)                      # sqrt is correctly rounded (IEEE): rad >= exact radius
     union = np.zeros((len(um), len(hm)), dtype=bool); lipc = {}; kun = {}
     for fam, a, Mg in used:
         for v in fam:
@@ -102,7 +132,8 @@ def region(used, Lc, k=10):
             Lip = up(2*sum(abs(w)*lipc[(id(v), H)] for v, w in zip(fam, a)), 4)
             D = np.zeros_like(um); S = np.zeros_like(um)
             for v, w in zip(fam, a): K2 = 2*v.K(um, np.full_like(um, hm[jh])); D += w*K2; S += np.abs(w*K2)
-            union[:, jh] |= (D + up(Lip*rad, 3) + Eu + gam(len(a) + 4)*S < Mg - gam(4)*abs(Mg))
+            lr = up(Lip*rad, 3); val = D + lr + Eu + gam(len(a) + 4)*S + gam(4)*(lr + Eu)
+            union[:, jh] |= np.isfinite(val) & (val < Mg - gam(4)*abs(Mg))
     col0 = union[0]
     full = union.all(axis=1); nfull = int(np.argmin(full)) if not full.all() else len(full)
     blocks = []; j = 0
@@ -116,9 +147,9 @@ def region(used, Lc, k=10):
                        u_full_cover=[0.0, float(uh[nfull - 1])] if nfull > 0 else None, cell=float(uh[0] - ul[0]), u_edges=[float(ul[0]), float(uh[-1])], h_edges=[float(hl[0]), float(hh[-1])])
 
 def verify_file(fn):
-    d = json.load(open(fn)); t0 = time.time(); U = d['U']; g0 = F(d['g0']); Lc = F(d['Lc']); L = F(d['L'])
+    d = json.load(open(fn)); t0 = time.time(); validate_file(d); U = d['U']; g0 = F(d['g0']); Lc = F(d['Lc']); L = F(d['L'])
     ps, info = prime_side(d['dataset'], L); kern = Kernels(ps, g0, U)
-    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v8')
+    base = dict(dataset=d['dataset'], alpha=d['alpha'], idx=d['idx'], kind=d['kind'], g0=g0, Lc=Lc, L=L, U=U, prime_side=info, verifier='verify_cert.py v9')
     name = os.path.basename(fn).replace('cert4_', 'verified4_').replace('cert_strip_', 'verified_strip_')
     if d['kind'] == 'isolated':
         certs = []; used = []
@@ -128,14 +159,15 @@ def verify_file(fn):
             else: rec = r
             certs.append(rec)
             print(f"  {d['dataset']} a{d['alpha']} {d['idx']} y={c['y0']:g}: excluded={rec['excluded']} slack={rec.get('slack', float('nan')):.6g} s={rec.get('s', float('nan')):.12g} cells={rec.get('online_cells')}", flush=True)
-        ok = {c['y0'] for c in certs if c['excluded']}
-        scan = [dict(y0=s['y0'], excluded=s['y0'] in ok, lp_feasible=s['lp_feasible']) for s in d['scan']]
-        ys = sorted(ok); out = dict(base, scan=scan, ystar=ys[0] if ys else None, certs=certs)
+        ok = {gkey(c['y0']): c['y0'] for c in certs if c['excluded']}
+        scan = [dict(y0=gkey(s['y0']), excluded=gkey(s['y0']) in ok, lp_feasible=s['lp_feasible']) for s in d['scan']]
+        assert set(ok) <= {x['y0'] for x in scan}, 'a certified target is not on the scanned grid'
+        ys = sorted(ok); out = dict(base, scan=scan, ystar=ok[ys[0]] if ys else None, certs=certs)
         if d.get('region') and used:
             union, reg = region(used, Lc); out['region'] = reg
             np.save(os.path.join(HERE, 'verified', name.replace('.json', '_union.npy')), union); print('  region:', reg, flush=True)
     else:
-        U1, h1 = d['U1'], d['h1']
+        U1, h1 = d['U1'], F(d['h1_exact'])                     # the smallest double >= the stated decimal level d['h1']
         Nbar = up((U - U1)*(np.log((g0 + U)/(2*np.pi)) + np.log((g0 - U1)/(2*np.pi)))/(2*np.pi) + 2*(E_max(g0 + U) + E_max(g0 - U1)), 20); q = np.floor(Nbar/2)
         certs = []
         for c in d['certificates']:
@@ -146,14 +178,15 @@ def verify_file(fn):
             sc = StripConsts(fam, range(len(fam)), h1)
             w2, nc = verify_strip_boundary(fam, a, sc, U1, h1)
             cap = up(q*sum(abs(a[j])*sc.ringK(j, U1) for j in range(len(fam))), 4)
-            Dc, Ec = D_eval(fam, a, np.array([0.0]), np.array([h0])); D = float(Dc[0] + Ec[0]); Mg, tails, errs = marg(kern, c, a)
-            excl = bool(D + cap < Mg and w2 <= 0)
+            Dc, Ec = D_eval(fam, a, np.array([0.0]), np.array([h0])); D = float(np.nextafter(Dc[0] + Ec[0], np.inf)); Mg, tails, errs = marg(kern, c, a)
+            lhs = float(np.nextafter(D + cap, np.inf))
+            excl = bool(np.isfinite(lhs) and np.isfinite(Mg) and lhs < Mg and w2 <= 0)
             cov = depth_coverage(fam, a, Mg, cap, h0) if excl else None
-            rec = dict(y0=c['y0'], h0=h0, h1=h1, excluded=excl, s=s, online_cells=info2['cells'], worst2d=w2, boundary_cells=nc, cap_far=cap, D=D, eps_D=float(Ec[0]),
+            rec = dict(y0=c['y0'], h0=h0, h1=d['h1'], h1_exact=float.hex(h1), excluded=excl, s=s, online_cells=info2['cells'], worst2d=w2, boundary_cells=nc, cap_far=cap, D=D, eps_D=float(Ec[0]),
                        Marg=Mg, tails=tails, errs=errs, slack=Mg - D - cap, h_cover=cov, n_active=len(a), sum_abs_a=float(np.abs(a).sum()), kernels=kernel_out(kern, c, a))
             certs.append(rec)
-            print(f"  strip {d['dataset']} h1={h1} y0={c['y0']:g}: excluded={excl} slack={rec['slack']:.6g} worst cell {w2:.3g} cap {cap:.3g} cover {cov}", flush=True)
-        out = dict(base, U1=U1, h1=h1, Nbar=float(Nbar), q_far=float(q), lp_infeasible=d.get('lp_infeasible', []), certs=certs)
+            print(f"  strip {d['dataset']} h1={d['h1']} ({float.hex(h1)}) y0={c['y0']:g}: excluded={excl} slack={rec['slack']:.6g} worst cell {w2:.3g} cap {cap:.3g} cover {cov}", flush=True)
+        out = dict(base, U1=U1, h1=d['h1'], h1_exact=float.hex(h1), Nbar=float(Nbar), q_far=float(q), lp_infeasible=d.get('lp_infeasible', []), certs=certs)
     out['time'] = time.time() - t0
     json.dump(out, open(os.path.join(HERE, 'verified', name), 'w'), indent=1)
     print(f"VERIFIED {name}: {sum(c['excluded'] for c in out['certs'])}/{len(out['certs'])}, {out['time']:.0f}s", flush=True)
